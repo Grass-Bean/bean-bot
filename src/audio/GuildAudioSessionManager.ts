@@ -87,6 +87,7 @@ interface GuildAudioSession {
     autoplay: AutoplaySessionState;
     recovery?: VoiceRecovery;
     hasBeenReady: boolean;
+    advancePending: boolean;
     closing: boolean;
 }
 
@@ -198,6 +199,7 @@ export class GuildAudioSessionManager {
             transition: Promise.resolve(),
             autoplay: this.autoplayCoordinator.createState(),
             hasBeenReady: false,
+            advancePending: false,
             closing: false
         };
 
@@ -208,6 +210,8 @@ export class GuildAudioSessionManager {
                 if (session.current !== endedResource) return;
                 if (endedResource) {
                     this.releaseCurrent(session);
+                } else if (!session.advancePending && session.queue.size() === 0) {
+                    return;
                 }
                 await this.startNext(session);
             });
@@ -274,7 +278,7 @@ export class GuildAudioSessionManager {
                 if (session.recovery) log.info('voice.recovery_succeeded', 'Voice connection recovered.', { ...this.sessionFields(session), recoveryKind: session.recovery.kind });
                 session.hasBeenReady = true;
                 this.cancelRecovery(session);
-                if (!session.current && session.queue.size() > 0) {
+                if (!session.current && (session.advancePending || session.queue.size() > 0)) {
                     void this.schedule(session, () => this.startNext(session));
                 }
                 return;
@@ -707,6 +711,7 @@ export class GuildAudioSessionManager {
         if (session.closing) return false;
 
         session.closing = true;
+        session.advancePending = false;
         log.info('audio.session_closed', 'Audio session closed.', { ...this.sessionFields(session), reason });
         if (session.current) this.endReasons.set(session.current, reason);
         if (this.sessions.get(session.guildId) === session) {
@@ -730,20 +735,21 @@ export class GuildAudioSessionManager {
     }
 
     private async startNext(session: GuildAudioSession): Promise<void> {
-        if (
-            session.closing ||
-            session.current ||
-            session.connection.state.status !== VoiceConnectionStatus.Ready
-        ) return;
+        if (session.closing || session.current) return;
+        session.advancePending = true;
+        if (session.connection.state.status !== VoiceConnectionStatus.Ready) return;
         this.clearTrackWatchdog(session);
 
         while (!session.closing) {
+            if (session.current || session.connection.state.status !== VoiceConnectionStatus.Ready) return;
             const queuedTrack = session.queue.popFront();
             if (!queuedTrack) {
                 if (session.autoplay.enabled) {
                     if (await this.startAutoplay(session)) return;
+                    if (session.closing || session.current || session.connection.state.status !== VoiceConnectionStatus.Ready) return;
                     if (session.queue.size() > 0) continue;
                 }
+                session.advancePending = false;
                 this.startElevatorMusic(session);
                 return;
             }
@@ -754,6 +760,7 @@ export class GuildAudioSessionManager {
 
             try {
                 this.submitTrack(session, track, this.takePreload(session, track));
+                session.advancePending = false;
             } catch (error) {
                 reportError(log, 'audio.track_submit_failed', 'Failed to submit track to audio player.', error, { ...this.sessionFields(session), trackId: track.id, title: track.title });
                 this.notify(
@@ -779,11 +786,14 @@ export class GuildAudioSessionManager {
             const track = await this.autoplayCoordinator.selectNext(
                 session.guildId,
                 session.autoplay,
-                () => !session.closing && !session.current && session.queue.size() === 0
+                () => !session.closing && !session.current && session.queue.size() === 0 &&
+                    session.connection.state.status === VoiceConnectionStatus.Ready
             );
-            if (!track) return false;
+            if (!track || session.closing || session.current || session.queue.size() > 0 ||
+                session.connection.state.status !== VoiceConnectionStatus.Ready) return false;
 
             this.submitTrack(session, track);
+            session.advancePending = false;
             return true;
         } catch (error) {
             if (!session.closing) {
