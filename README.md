@@ -6,6 +6,10 @@ honestly only good for media playing
 
 `/autoplay` continues playback from the most recently played YouTube track's mix when the queue is empty. It takes the first YouTube recommendation that is outside the last 50 plays. Both manually requested and autoplay tracks count toward that window; repeats count as separate plays. Other media leaves the YouTube seed in place. Without a YouTube seed or an eligible recommendation, the session returns to elevator music.
 
+## Updating slash commands
+
+Rebuild and restart the bot to deploy an updated command list. For a local install, run `npm install`, `npm run build`, then `npm start`. On startup, the bot replaces the registered slash commands for `GUILD_ID` when `GUILD_ONLY=true`, or globally otherwise. Retired commands disappear from that scope after a successful refresh.
+
 ## Logging
 
 Logs go to the existing console output and are available through `docker compose logs -f bean-bot`. No log files or external collector are required.
@@ -48,4 +52,4 @@ Useful events:
 
 Use `LOG_LEVEL=debug` for command starts, buffering/state changes, autoplay cache/selection details, preloads, and cooldown housekeeping. Info includes normal commands, queue/playback activity, and lifecycle. Warnings describe recoverable disruptions; errors describe failed operations. An accepted `/play` command can finish successfully before playback later fails; correlate those records using the queued track ID.
 
-Errors include selected codes/status, bounded causes, and sanitized subprocess diagnostics, without dumping Discord audio resources or HTTP request/response objects. Credential environment values, URL credentials/query strings, prompts, search queries, and generated responses are excluded or redacted. Track titles and IDs remain available for diagnosis. Playback, retry, and recovery policies are unchanged; this logging change does not resolve upstream HTTP 403 errors.
+Errors include selected codes/status, bounded causes, and sanitized subprocess diagnostics, without dumping Discord audio resources or HTTP request/response objects. Credential environment values, URL credentials/query strings, and search queries are excluded or redacted. Track titles and IDs remain available for diagnosis. Playback, retry, and recovery policies are unchanged; this logging change does not resolve upstream HTTP 403 errors.
