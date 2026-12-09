@@ -93,7 +93,7 @@ describe('/lewd', () => {
         expect(axiosPostMock).toHaveBeenCalledWith('http://flaresolverr:8191/v1', expect.objectContaining({
             cmd: 'request.get',
             url: 'https://nhentai.net/random/'
-        }));
+        }), expect.objectContaining({ maxContentLength: 2 * 1024 * 1024, signal: expect.any(AbortSignal) }));
         const payload = commandInteraction.editReply.mock.calls[0][0];
         const embed = payload.embeds[0].toJSON();
         expect(embed.title).toBe('[12345] Example Title');
@@ -137,5 +137,20 @@ describe('/lewd', () => {
         const commandInteraction = interaction();
         await lewdCommand.execute(commandInteraction);
         expect(commandInteraction.editReply).toHaveBeenCalledWith(expect.any(String));
+    });
+
+    it('gives a prompt busy response when concurrent scraper slots are occupied', async () => {
+        const finish: Array<(value: unknown) => void> = [];
+        axiosPostMock.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));
+        const first = interaction();
+        const second = interaction();
+        const third = interaction();
+        const pendingFirst = lewdCommand.execute(first);
+        const pendingSecond = lewdCommand.execute(second);
+        await vi.waitFor(() => expect(axiosPostMock).toHaveBeenCalledTimes(2));
+        await lewdCommand.execute(third);
+        expect(third.editReply).toHaveBeenCalledWith('The scraper is busy. Please try again shortly.');
+        for (const resolve of finish) resolve({ data: { status: 'error' } });
+        await Promise.all([pendingFirst, pendingSecond]);
     });
 });

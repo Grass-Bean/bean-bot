@@ -10,13 +10,12 @@ import {
     MessageFlags
 } from 'discord.js';
 import 'dotenv/config';
-import axios from 'axios';
 import * as cheerio from 'cheerio';
 import { logger, setCommandOutcome } from '../../utility/logger.js';
 import { reportError } from '../../utility/errorHandler.js';
+import { flareSolverrClient, MAX_SCRAPER_RESPONSE_BYTES, ScraperBusyError } from '../../services/FlareSolverrClient.js';
 
 const { LEWD_COMMAND_PLACEHOLDER } = process.env;
-const FLARESOLVERR_URL = 'http://flaresolverr:8191/v1';
 
 function isAllowedChannel(interaction: ChatInputCommandInteraction): boolean {
     const channel = interaction.channel;
@@ -46,25 +45,21 @@ interface DoujinData {
 }
 
 // --- Scraper Function ---
-async function getRandomDoujin(): Promise<DoujinData | null> {
+async function getRandomDoujin(): Promise<DoujinData | null | 'busy'> {
     try {
-        const targetUrl = 'https://nhentai.net/random/';
-        
-        const response = await axios.post(FLARESOLVERR_URL, {
-            cmd: 'request.get',
-            url: targetUrl,
-            maxTimeout: 60000, // 60s timeout for Flaresolverr
-        });
+        const data = await flareSolverrClient.fetchRandom() as { status?: unknown; solution?: { response?: unknown; url?: unknown } } | null;
 
         // 1. Validate Response
-        if (!response.data.solution || response.data.status === 'error') {
+        if (!data?.solution || data.status === 'error' ||
+            typeof data.solution.response !== 'string' || typeof data.solution.url !== 'string' ||
+            Buffer.byteLength(data.solution.response, 'utf8') > MAX_SCRAPER_RESPONSE_BYTES) {
             setCommandOutcome('failed', 'scraper_invalid_response');
             logger.error('scraper.invalid_response', 'FlareSolverr returned an invalid response.', { component: 'scraper' });
             return null;
         }
 
-        const pageHtml = response.data.solution.response;
-        const resolvedUrl = response.data.solution.url; // The actual URL after redirect
+        const pageHtml = data.solution.response;
+        const resolvedUrl = data.solution.url; // The actual URL after redirect
         const $ = cheerio.load(pageHtml);
 
         // 2. Extract Data safely
@@ -104,6 +99,10 @@ async function getRandomDoujin(): Promise<DoujinData | null> {
         };
 
     } catch (error) {
+        if (error instanceof ScraperBusyError) {
+            setCommandOutcome('rejected', 'scraper_busy');
+            return 'busy';
+        }
         setCommandOutcome('failed', 'scraper_request_failed');
         reportError(logger, 'scraper.request_failed', 'Failed to fetch content.', error, { component: 'scraper' });
         return null;
@@ -131,6 +130,11 @@ export default {
         await interaction.deferReply();
 
         const doujin = await getRandomDoujin();
+
+        if (doujin === 'busy') {
+            await interaction.editReply('The scraper is busy. Please try again shortly.');
+            return;
+        }
 
         if (!doujin) {
             // Fallback if scraping fails
