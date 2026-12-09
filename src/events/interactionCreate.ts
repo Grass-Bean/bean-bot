@@ -1,7 +1,6 @@
 import { Events, MessageFlags, Interaction, CacheType } from 'discord.js';
-import { RateLimit } from '../utility/ratelimit.js';
+import { rateLimiter } from '../utility/ratelimit.js';
 import { logger, runWithLogContext, getCommandOutcome, setCommandOutcome } from '../utility/logger.js';
-const rateLimiter = new RateLimit();
 const log = logger.child({ component: 'commands' });
 
 export default {
@@ -15,8 +14,7 @@ export default {
         }, async () => {
             const started = performance.now();
 
-            const client = interaction.client as any;
-            const command = client.commands.get(interaction.commandName);
+            const command = interaction.client.commands.get(interaction.commandName);
 
             log.debug('command.started', 'Command received.');
             try {
@@ -25,15 +23,19 @@ export default {
                     log.error('command.missing', 'No registered command matched this interaction.');
                     return;
                 }
-                if (rateLimiter.isRateLimited(interaction.user.id, interaction.commandName)) {
-                    const timeLeft = rateLimiter.getTimeLeft(interaction.user.id, interaction.commandName);
-                    setCommandOutcome('rate-limited', 'cooldown');
-                    log.debug('command.cooldown', 'Command is on cooldown.', { retryAfterMs: timeLeft });
-                    await interaction.reply({
-                        content: `Please wait ${timeLeft !== undefined ? (timeLeft/1000).toFixed(2) : 0} seconds before using this command again.`,
-                        flags: MessageFlags.Ephemeral
-                    });
-                    return;
+                if (command.cooldown) {
+                    const key = `command:${interaction.user.id}:${interaction.commandName}` as const;
+                    const timeLeft = rateLimiter.getTimeLeft(key);
+                    if (timeLeft !== undefined) {
+                        setCommandOutcome('rate-limited', 'cooldown');
+                        log.debug('command.cooldown', 'Command is on cooldown.', { retryAfterMs: timeLeft });
+                        await interaction.reply({
+                            content: `Please wait ${(timeLeft / 1000).toFixed(2)} seconds before using this command again.`,
+                            flags: MessageFlags.Ephemeral
+                        });
+                        return;
+                    }
+                    rateLimiter.setLimit(key, command.cooldown);
                 }
                 await command.execute(interaction);
             } catch (error) {
