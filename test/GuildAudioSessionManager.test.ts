@@ -33,6 +33,7 @@ import type { AudioResourceManager } from '../src/audio/AudioResourceManager.js'
 import { reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
 import type {
+    AudioMetadata,
     AutoplayTrackResolver,
     BeanAudioResource,
     TrackMetadata
@@ -278,6 +279,7 @@ describe('GuildAudioSessionManager', () => {
             metadata: expect.objectContaining({ id: 'one' })
         }));
         expect(player.play).toHaveBeenLastCalledWith(preloaded);
+        expect(resources.createTrackResource).toHaveBeenCalledTimes(2);
 
         player.emit(AudioPlayerStatus.Idle);
         await flushTransitions();
@@ -719,6 +721,79 @@ describe('GuildAudioSessionManager', () => {
             content: expect.stringContaining('Couldn’t play')
         }));
         expect(errorSpy).toHaveBeenCalled();
+    });
+
+    it('releases a queued resource when player submission throws and announces only the next track', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        let currentBeforeFallback: AudioMetadata | undefined;
+        let timersBeforeFallback: number | undefined;
+        player.play.mockImplementationOnce(() => { throw new Error('player rejected resource'); });
+        resources.createTrackResource
+            .mockImplementationOnce(makeResource)
+            .mockImplementationOnce(track => {
+                currentBeforeFallback = manager.getSnapshot('guild-a')?.current;
+                timersBeforeFallback = vi.getTimerCount();
+                return makeResource(track);
+            });
+
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        const next = makeTrack('good');
+        manager.enqueue('guild-a', makeTrack('bad'), channel);
+        manager.enqueue('guild-a', next, channel);
+        await flushTransitions();
+
+        const failed = player.play.mock.calls[0]![0];
+        expect(resources.release.mock.calls.filter(([resource]) => resource)).toEqual([[failed]]);
+        expect(currentBeforeFallback).toBeUndefined();
+        expect(timersBeforeFallback).toBe(0);
+        expect(manager.getSnapshot('guild-a')?.current).toEqual(next);
+        expect(channel.send).toHaveBeenCalledTimes(2);
+        expect(channel.send).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            content: expect.stringContaining('Couldn’t play Track bad')
+        }));
+        expect(channel.send.mock.calls[1]![0].embeds[0].toJSON().title).toBe(next.title);
+        expect(vi.getTimerCount()).toBe(1);
+
+        manager.disconnect('guild-a');
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('releases a rejected autoplay resource and falls back to elevator music', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        const related = { ...makeTrack('related'), autoplay: true };
+        manager = createManager({
+            autoplayResolver: { resolveAutoplayCandidates: vi.fn().mockResolvedValue([related]) }
+        });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('seed'), channel);
+        await flushTransitions();
+        manager.setAutoplay('guild-a', true);
+        channel.send.mockClear();
+        resources.release.mockClear();
+
+        let timersBeforeFallback: number | undefined;
+        resources.createElevatorResource.mockImplementationOnce(() => {
+            timersBeforeFallback = vi.getTimerCount();
+            return makeResource({ kind: 'elevator', id: 'elevator', title: 'Elevator Music' });
+        });
+        player.play.mockImplementationOnce(() => { throw new Error('player rejected resource'); });
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+
+        const [seed, failed, fallback] = player.play.mock.calls.map(([resource]) => resource);
+        expect(failed.metadata).toEqual(related);
+        expect(resources.release.mock.calls.filter(([resource]) => resource)).toEqual([[seed], [failed]]);
+        expect(timersBeforeFallback).toBe(0);
+        expect(fallback.metadata.kind).toBe('elevator');
+        expect(manager.getSnapshot('guild-a')?.current?.kind).toBe('elevator');
+        expect(channel.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            content: expect.stringContaining('Queue finished')
+        }));
+        expect(vi.getTimerCount()).toBe(1);
     });
 
     it('enforces the pending queue capacity', async () => {
