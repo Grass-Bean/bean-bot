@@ -14,6 +14,8 @@ When migrating from global to guild mode, deploy guild mode first and verify it,
 
 ## Media capacity
 
+The container uses Debian's FFmpeg package pinned to `7:7.1.6-0+deb13u1`; its build checks which executable prism-media selects and decodes a local fixture. Review and update this pin when Debian publishes security fixes. Local installations must supply a maintained `ffmpeg` on PATH. Do not install `ffmpeg-static` alongside the bot: prism-media prefers it over the system executable.
+
 The bot runs at most 12 yt-dlp processes at once. Metadata lookups and speculative preloads may occupy at most eight of those slots, leaving four available for playback. Metadata requests beyond capacity receive a busy response rather than waiting in an unbounded queue; a preload is skipped when capacity is unavailable. A stopped process retains its slot until it closes; if it does not close after termination and forced termination, the bot exits so its supervisor can restart it. Docker Compose is configured to restart the bot.
 
 The worker tracks readiness after Discord connects and clears it on shard disconnect or shutdown. On SIGTERM or SIGINT it closes audio sessions, disconnects Discord, and stops media children; cleanup has an eight-second deadline. An uncaught exception, unhandled rejection, startup failure, or shutdown timeout exits nonzero. A supervisor should restart failed workers; the supplied Compose configuration does this. Readiness is internal and is not exposed as a network health endpoint.
