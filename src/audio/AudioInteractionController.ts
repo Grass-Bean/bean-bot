@@ -5,6 +5,7 @@ import {
 } from 'discord.js';
 import { VoiceConnection } from '@discordjs/voice';
 import { logger, setCommandOutcome } from '../utility/logger.js';
+import { reportError } from '../utility/errorHandler.js';
 import { sendCommandErrorResponse } from '../utility/discordTask.js';
 import {
     GuildAudioSessionManager,
@@ -33,7 +34,7 @@ export class AudioInteractionController {
                 : await interaction.guild.members.fetch(interaction.user.id);
         } catch (error) {
             setCommandOutcome('failed', 'member_fetch_failed');
-            logger.error('voice.member_fetch_failed', 'Failed to resolve member voice state.', { guildId: interaction.guild.id, error });
+            reportError(logger, 'voice.member_fetch_failed', 'Failed to resolve member voice state.', error, { guildId: interaction.guild.id });
             await sendCommandErrorResponse(() => this.respond(
                 interaction,
                 '⚠️ **Couldn’t check your voice channel**\nPlease try again.'
@@ -96,7 +97,7 @@ export class AudioInteractionController {
             }
 
             setCommandOutcome('failed', 'voice_connect_failed');
-            logger.error('voice.connect_failed', 'Failed to connect to voice.', { guildId: interaction.guild.id, voiceChannelId, error });
+            reportError(logger, 'voice.connect_failed', 'Failed to connect to voice.', error, { guildId: interaction.guild.id, voiceChannelId });
             await sendCommandErrorResponse(() => this.respond(
                 interaction,
                 '❌ **Couldn’t join the voice channel**\nCheck my Connect and Speak permissions, then try again.'

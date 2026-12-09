@@ -13,6 +13,7 @@ import { escapeMarkdown, TextChannel, type MessageCreateOptions } from 'discord.
 import { Deque, MAX_QUEUE_SIZE } from './Deque.js';
 import { audioResourceManager, AudioResourceManager, getResourceFailure, reportResourceFailure } from './AudioResourceManager.js';
 import { logger, getLogContextFields, type LogFields } from '../utility/logger.js';
+import { reportError } from '../utility/errorHandler.js';
 import { rateLimiter, type RateLimit } from '../utility/ratelimit.js';
 import { AutoplayCoordinator, type AutoplaySessionState, type AutoplayTrackResolver } from './AutoplayCoordinator.js';
 import { createNowPlayingEmbed } from './audioPresentation.js';
@@ -250,7 +251,7 @@ export class GuildAudioSessionManager {
 
         connection.on('error', (error) => {
             if (!isCurrent()) return;
-            log.error('voice.connection_error', 'Voice connection error.', { ...this.sessionFields(session), error });
+            reportError(log, 'voice.connection_error', 'Voice connection error.', error, { ...this.sessionFields(session) });
         });
         connection.on('stateChange', (oldState, newState) => {
             if (!isCurrent()) return;
@@ -443,7 +444,7 @@ export class GuildAudioSessionManager {
         });
 
         session.transition = scheduled.catch((error) => {
-            log.error('audio.transition_failed', 'Audio state transition failed.', { ...this.sessionFields(session), error });
+            reportError(log, 'audio.transition_failed', 'Audio state transition failed.', error, { ...this.sessionFields(session) });
         });
         // Return the observed promise, so fire-and-forget callers cannot leak a rejection.
         return session.transition;
@@ -521,7 +522,7 @@ export class GuildAudioSessionManager {
                         'ℹ️ **Disconnected from voice**\nThe audio session was cleared.'
                     );
                 } else {
-                    log.error('voice.recovery_failed', 'Voice recovery exhausted; clearing session.', { ...this.sessionFields(session), error });
+                    reportError(log, 'voice.recovery_failed', 'Voice recovery exhausted; clearing session.', error, { ...this.sessionFields(session) });
                     this.notify(session, '⚠️ **Voice connection lost**\nThe audio session was cleared.');
                 }
                 this.closeSession(session, true, recoveryKind === 'external-disconnect' ? 'external_disconnect' : 'recovery_exhausted');
@@ -583,7 +584,7 @@ export class GuildAudioSessionManager {
                     log.info('voice.recovery_backoff', 'Waiting before voice recovery attempt.', { ...this.sessionFields(session), attempt, delayMs });
                 },
                 onFailure: (attempt, error) => {
-                    log.warn('voice.recovery_attempt_failed', 'Voice recovery attempt failed.', { ...this.sessionFields(session), attempt, maxAttempts: this.voiceRecoveryPolicy.maxAttempts, error });
+                    reportError(log, 'voice.recovery_attempt_failed', 'Voice recovery attempt failed.', error, { ...this.sessionFields(session), attempt, maxAttempts: this.voiceRecoveryPolicy.maxAttempts }, 'warn');
                 }
             }
         );
@@ -747,7 +748,7 @@ export class GuildAudioSessionManager {
             try {
                 this.submitTrack(session, track, this.takePreload(session, track));
             } catch (error) {
-                log.error('audio.track_submit_failed', 'Failed to submit track to audio player.', { ...this.sessionFields(session), trackId: track.id, title: track.title, error });
+                reportError(log, 'audio.track_submit_failed', 'Failed to submit track to audio player.', error, { ...this.sessionFields(session), trackId: track.id, title: track.title });
                 this.notify(
                     session,
                     `⚠️ **Couldn’t play ${escapeMarkdown(track.title)}**\nSkipping to the next track.`
@@ -779,7 +780,7 @@ export class GuildAudioSessionManager {
             return true;
         } catch (error) {
             if (!session.closing) {
-                log.error('audio.autoplay_start_failed', 'Failed to start autoplay.', { ...this.sessionFields(session), error });
+                reportError(log, 'audio.autoplay_start_failed', 'Failed to start autoplay.', error, { ...this.sessionFields(session) });
             }
             return false;
         }
@@ -855,7 +856,7 @@ export class GuildAudioSessionManager {
             session.preload = this.resources.createTrackResource(nextTrack, { ...this.sessionFields(session), phase: 'preload' });
         } catch (error) {
             session.preload = undefined;
-            log.error('audio.preload_failed', 'Failed to preload track.', { ...this.sessionFields(session), trackId: nextTrack.id, title: nextTrack.title, error });
+            reportError(log, 'audio.preload_failed', 'Failed to preload track.', error, { ...this.sessionFields(session), trackId: nextTrack.id, title: nextTrack.title });
         }
     }
 
@@ -870,7 +871,7 @@ export class GuildAudioSessionManager {
             session.current = elevatorResource;
             session.player.play(elevatorResource);
         } catch (error) {
-            log.error('audio.elevator_failed', 'Failed to play elevator music.', { ...this.sessionFields(session), error });
+            reportError(log, 'audio.elevator_failed', 'Failed to play elevator music.', error, { ...this.sessionFields(session) });
         }
 
         if (!session.inactivityTimer) {
@@ -1023,7 +1024,7 @@ export class GuildAudioSessionManager {
             : { ...message, allowedMentions: { parse: [] } };
 
         void session.announcementChannel?.send(payload).catch((error) => {
-            log.error('audio.notification_failed', 'Failed to send audio notification.', { ...this.sessionFields(session), error });
+            reportError(log, 'audio.notification_failed', 'Failed to send audio notification.', error, { ...this.sessionFields(session) });
         });
     }
 

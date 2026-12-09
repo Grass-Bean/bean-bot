@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
 import { ytDlpProcessManager, type YtDlpProcessClient, type YtDlpProcessFailure } from './YtDlpProcessManager.js';
-import { sanitizeLogText } from './sanitizeLogText.js';
 import { logger, type LogFields } from '../utility/logger.js';
+import { reportError, sanitizeErrorMessage } from '../utility/errorHandler.js';
 
 const failures = new WeakMap<BeanAudioResource, Error>();
 const log = logger.child({ component: 'audio' }, { inheritContext: false });
@@ -15,9 +15,11 @@ export const getResourceFailure = (resource: BeanAudioResource): Error | undefin
 export function reportResourceFailure(resource: BeanAudioResource, error: Error, context: LogFields, event = 'audio.source_failed'): void {
     if (failures.has(resource)) return;
     failures.set(resource, error);
-    log.error(event, 'Audio resource failed.', {
-        ...context, trackId: resource.metadata?.id, title: resource.metadata?.title,
-        requestedBy: resource.metadata?.kind === 'track' ? resource.metadata.requestedBy : undefined, error
+    reportError(log, event, 'Audio resource failed.', error, {
+        ...context,
+        trackId: resource.metadata?.id,
+        title: resource.metadata?.title,
+        requestedBy: resource.metadata?.kind === 'track' ? resource.metadata.requestedBy : undefined
     });
 }
 
@@ -57,7 +59,7 @@ export class AudioResourceManager {
         let resource: BeanAudioResource | undefined;
 
         const describeFailure = (error: YtDlpProcessFailure) => {
-            const safeSummary = sanitizeLogText(error.message, 500);
+            const safeSummary = sanitizeErrorMessage(error.message);
             return new Error(safeSummary, { cause: error });
         };
 

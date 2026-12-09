@@ -12,6 +12,7 @@ import 'dotenv/config';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 import { logger, setCommandOutcome } from '../../utility/logger.js';
+import { reportError } from '../../utility/errorHandler.js';
 
 const { LEWD_COMMAND_PLACEHOLDER } = process.env;
 const FLARESOLVERR_URL = 'http://flaresolverr:8191/v1';
@@ -87,7 +88,7 @@ async function getRandomDoujin(): Promise<DoujinData | null> {
 
     } catch (error) {
         setCommandOutcome('failed', 'scraper_request_failed');
-        logger.error('scraper.request_failed', 'Failed to fetch content.', { component: 'scraper', error });
+        reportError(logger, 'scraper.request_failed', 'Failed to fetch content.', error, { component: 'scraper' });
         return null;
     }
 }

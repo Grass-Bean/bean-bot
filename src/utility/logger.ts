@@ -110,7 +110,7 @@ function sanitizeFields(fields: LogFields, sensitiveValues: readonly string[], s
     seen.add(fields);
     const result: LogFields = {};
     for (const [key, value] of Object.entries(fields).slice(0, 30)) {
-        if (forbiddenField.test(key) || value === undefined) continue;
+        if (forbiddenField.test(key) || (value === undefined && key !== 'error')) continue;
         const safeKey = sanitizeLogValue(key, 80, sensitiveValues);
         if (key === 'error' || value instanceof Error) result[safeKey] = serializeError(value, sensitiveValues);
         else if (typeof value === 'string') result[safeKey] = sanitizeLogValue(value, 1_000, sensitiveValues);

@@ -1,6 +1,7 @@
 import { Events, MessageFlags, Interaction, CacheType } from 'discord.js';
 import { rateLimiter } from '../utility/ratelimit.js';
 import { logger, runWithLogContext, getCommandOutcome, setCommandOutcome } from '../utility/logger.js';
+import { reportError } from '../utility/errorHandler.js';
 const log = logger.child({ component: 'commands' });
 
 export default {
@@ -40,7 +41,7 @@ export default {
                 await command.execute(interaction);
             } catch (error) {
                 setCommandOutcome('failed', 'execution_error');
-                log.error('command.failed', 'Command execution failed.', { error });
+                reportError(log, 'command.failed', 'Command execution failed.', error);
                 try {
                     if (interaction.replied || interaction.deferred) {
                         await interaction.followUp({
@@ -54,7 +55,7 @@ export default {
                         });
                     }
                 } catch (responseError) {
-                    log.error('command.error_response_failed', 'Could not send the command error response.', { error: responseError });
+                    reportError(log, 'command.error_response_failed', 'Could not send the command error response.', responseError);
                 }
             } finally {
                 log.info('command.completed', 'Command finished.', {

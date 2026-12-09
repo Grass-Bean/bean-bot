@@ -4,6 +4,7 @@ import { guildAudioSessionManager } from '../../audio/GuildAudioSessionManager.j
 import { TrackResolverError, trackResolver } from '../../audio/TrackResolver.js';
 import { createQueuedTrackEmbed } from '../../audio/audioPresentation.js';
 import { logger, addLogContextFields, registerSensitiveText, setCommandOutcome } from '../../utility/logger.js';
+import { reportError } from '../../utility/errorHandler.js';
 import { sendCommandErrorResponse } from '../../utility/discordTask.js';
 
 const getResolverErrorMessage = (error: TrackResolverError): string => {
@@ -79,7 +80,7 @@ export default {
         } catch (error) {
             const expected = error instanceof TrackResolverError && ['INVALID_INPUT', 'UNSUPPORTED_URL', 'CANCELLED'].includes(error.code);
             setCommandOutcome(expected ? 'rejected' : 'failed', error instanceof TrackResolverError ? error.code : 'play_error');
-            logger[expected ? 'info' : 'error']('command.play_failed', 'Could not add the requested track.', { component: 'resolver', error });
+            reportError(logger, 'command.play_failed', 'Could not add the requested track.', error, { component: 'resolver' }, expected ? 'info' : 'error');
 
             const detail = error instanceof TrackResolverError
                 ? getResolverErrorMessage(error)

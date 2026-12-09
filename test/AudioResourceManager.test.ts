@@ -145,7 +145,7 @@ describe('AudioResourceManager', () => {
             exitCode: null,
             signal: null,
             error: new YtDlpProcessError(
-                'Failed\nto start yt-dlp',
+                'Failed\nto start yt-dlp at https://host/path?token=private',
                 'SPAWN_FAILURE',
                 Buffer.from('private\u0000 detail')
             )
@@ -154,7 +154,7 @@ describe('AudioResourceManager', () => {
         await Promise.resolve();
 
         expect(destroySpy).toHaveBeenCalledWith(expect.objectContaining({
-            message: 'Failed to start yt-dlp', cause: expect.objectContaining({ code: 'SPAWN_FAILURE' })
+            message: 'Failed to start yt-dlp at https://host/path?[redacted]', cause: expect.objectContaining({ code: 'SPAWN_FAILURE' })
         }));
         expect(JSON.parse(errorSpy.mock.calls[0][0])).toMatchObject({ event: 'audio.source_failed', title: 'Track  A', error: { cause: { code: 'SPAWN_FAILURE', diagnostic: 'private  detail' } } });
         expect(handle.stop).not.toHaveBeenCalled();

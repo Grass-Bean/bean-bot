@@ -2,6 +2,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, MessageFlags } from '
 import { audioInteractionController } from '../../audio/AudioInteractionController.js';
 import { guildAudioSessionManager } from '../../audio/GuildAudioSessionManager.js';
 import { logger, setCommandOutcome } from '../../utility/logger.js';
+import { reportError } from '../../utility/errorHandler.js';
 import { sendCommandErrorResponse } from '../../utility/discordTask.js';
 
 export default {
@@ -37,7 +38,7 @@ export default {
             }
         } catch (error) {
             setCommandOutcome('failed', 'disconnect_error');
-            logger.error('command.disconnect_failed', 'Could not disconnect from voice.', { error });
+            reportError(logger, 'command.disconnect_failed', 'Could not disconnect from voice.', error);
             await sendCommandErrorResponse(() => interaction.reply({
                 content: '❌ **Couldn’t disconnect**\nPlease try again.',
                 flags: MessageFlags.Ephemeral 
