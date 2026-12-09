@@ -13,6 +13,7 @@ import { escapeMarkdown, TextChannel, type MessageCreateOptions } from 'discord.
 import { Deque, MAX_QUEUE_SIZE } from './Deque.js';
 import { audioResourceManager, AudioResourceManager, getResourceFailure, reportResourceFailure } from './AudioResourceManager.js';
 import { logger, getLogContextFields, type LogFields } from '../utility/logger.js';
+import { rateLimiter, type RateLimit } from '../utility/ratelimit.js';
 import { AutoplayCoordinator } from './AutoplayCoordinator.js';
 import { createNowPlayingEmbed } from './audioPresentation.js';
 import { trackResolver } from './TrackResolver.js';
@@ -65,6 +66,7 @@ export interface GuildAudioSessionManagerOptions {
     trackWatchdogIntervalMs?: number;
     externalDisconnectGraceTimeoutMs?: number;
     rateLimitCooldownMs?: number;
+    rateLimiter?: RateLimit;
     autoplayResolver?: AutoplayTrackResolver;
     autoplaySelector?: AutoplaySelector;
     autoplayCoordinator?: AutoplayCoordinator;
@@ -85,7 +87,6 @@ export class GuildAudioSessionManager {
     private readonly endReasons = new WeakMap<BeanAudioResource, string>();
     private readonly observedNetworkingInstances = new WeakSet<object>();
     private readonly replacedConnections = new WeakSet<VoiceConnection>();
-    private readonly rateLimitCooldowns = new Map<string, number>();
     private readonly resources: AudioResourceManager;
     private readonly inactivityTimeoutMs: number;
     private readonly connectionReadyTimeoutMs: number;
@@ -95,6 +96,7 @@ export class GuildAudioSessionManager {
     private readonly trackWatchdogIntervalMs: number;
     private readonly externalDisconnectGraceTimeoutMs: number;
     private readonly rateLimitCooldownMs: number;
+    private readonly rateLimiter: RateLimit;
     private readonly autoplayCoordinator: AutoplayCoordinator;
     private readonly voiceRecoveryPolicy: VoiceRecoveryPolicy;
 
@@ -108,6 +110,7 @@ export class GuildAudioSessionManager {
         this.trackWatchdogIntervalMs = options.trackWatchdogIntervalMs ?? 5_000;
         this.externalDisconnectGraceTimeoutMs = options.externalDisconnectGraceTimeoutMs ?? 5_000;
         this.rateLimitCooldownMs = options.rateLimitCooldownMs ?? 60_000;
+        this.rateLimiter = options.rateLimiter ?? rateLimiter;
         this.autoplayCoordinator = options.autoplayCoordinator ?? new AutoplayCoordinator({
             resolver: options.autoplayResolver ?? trackResolver,
             selector: options.autoplaySelector ?? new AutoplaySelector()
@@ -122,8 +125,8 @@ export class GuildAudioSessionManager {
         channelId: string,
         adapterCreator: DiscordGatewayAdapterCreator
     ): Promise<VoiceConnection> {
-        const cooldownRemainingMs = this.getRateLimitCooldownRemaining(guildId);
-        if (cooldownRemainingMs > 0) {
+        const cooldownRemainingMs = this.rateLimiter.getTimeLeft(`voice:${guildId}`);
+        if (cooldownRemainingMs !== undefined) {
             throw new VoiceConnectionRateLimitError(cooldownRemainingMs);
         }
 
@@ -632,7 +635,12 @@ export class GuildAudioSessionManager {
 
             if (!TERMINAL_VOICE_CLOSE_CODES.has(code)) return;
 
-            if (code === 4021) this.startRateLimitCooldown(session.guildId);
+            if (code === 4021) {
+                this.rateLimiter.setLimit(`voice:${session.guildId}`, this.rateLimitCooldownMs);
+                log.warn('voice.cooldown_started', 'Voice connection cooldown started.', {
+                    guildId: session.guildId, retryAfterMs: this.rateLimitCooldownMs
+                });
+            }
 
             const notification = code === 4021
                 ? '⚠️ **Discord rate-limited voice**\nThe audio session was cleared.'
@@ -640,30 +648,6 @@ export class GuildAudioSessionManager {
             this.notify(session, notification);
             this.closeSession(session, true, code === 4021 ? 'voice_rate_limited' : 'call_terminated');
         });
-    }
-
-    private getRateLimitCooldownRemaining(guildId: string): number {
-        const expiresAt = this.rateLimitCooldowns.get(guildId);
-        if (expiresAt === undefined) return 0;
-
-        const remainingMs = expiresAt - Date.now();
-        if (remainingMs > 0) return remainingMs;
-
-        this.rateLimitCooldowns.delete(guildId);
-        return 0;
-    }
-
-    private startRateLimitCooldown(guildId: string): void {
-        log.warn('voice.cooldown_started', 'Voice connection cooldown started.', { guildId, retryAfterMs: this.rateLimitCooldownMs });
-        const expiresAt = Date.now() + this.rateLimitCooldownMs;
-        this.rateLimitCooldowns.set(guildId, expiresAt);
-
-        const cleanupTimer = setTimeout(() => {
-            if (this.rateLimitCooldowns.get(guildId) === expiresAt) {
-                this.rateLimitCooldowns.delete(guildId);
-            }
-        }, this.rateLimitCooldownMs);
-        cleanupTimer.unref();
     }
 
     private syncSessionChannel(session: GuildAudioSession): void {

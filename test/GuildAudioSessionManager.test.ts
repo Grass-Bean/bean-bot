@@ -24,14 +24,19 @@ import {
     VoiceConnectionStatus
 } from '@discordjs/voice';
 import {
+    guildAudioSessionManager,
     GuildAudioSessionManager,
     type GuildAudioSessionManagerOptions,
     VoiceConnectionRateLimitError
 } from '../src/audio/GuildAudioSessionManager.js';
 import { VoiceRecoveryPolicy } from '../src/audio/VoiceRecoveryPolicy.js';
+import { trackResolver } from '../src/audio/TrackResolver.js';
+import connectCommand from '../src/commands/audio/connect.js';
+import playCommand from '../src/commands/audio/play.js';
 import type { AudioResourceManager } from '../src/audio/AudioResourceManager.js';
 import { reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
+import { RateLimit } from '../src/utility/ratelimit.js';
 import type {
     AudioMetadata,
     AutoplayTrackResolver,
@@ -136,6 +141,7 @@ describe('GuildAudioSessionManager', () => {
     const createManager = (options: GuildAudioSessionManagerOptions = {}) => (
         new GuildAudioSessionManager({
             resources: resources as unknown as AudioResourceManager,
+            rateLimiter: new RateLimit(),
             ...options
         })
     );
@@ -1305,7 +1311,7 @@ describe('GuildAudioSessionManager', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('handles terminal networking closes and applies a temporary rate-limit cooldown', async () => {
+    it('blocks voice joins only in the guild rate-limited by Discord until its cooldown expires', async () => {
         vi.useFakeTimers();
         const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
         await manager.connect('guild-a', 'voice-a', {} as any);
@@ -1314,14 +1320,61 @@ describe('GuildAudioSessionManager', () => {
 
         connection.state.networking.emit('close', 4021);
         expect(manager.getActiveChannelId('guild-a')).toBeUndefined();
-        await expect(manager.connect('guild-a', 'voice-a', {} as any)).rejects.toBeInstanceOf(
-            VoiceConnectionRateLimitError
-        );
+        await expect(manager.connect('guild-a', 'voice-a', {} as any)).rejects.toMatchObject({
+            name: VoiceConnectionRateLimitError.name, retryAfterMs: 60_000
+        });
+        expect(joinMock).toHaveBeenCalledTimes(1);
 
-        await vi.advanceTimersByTimeAsync(60_000);
+        const otherConnection = createConnection(VoiceConnectionStatus.Ready, 'voice-b');
+        joinMock.mockReturnValueOnce(otherConnection);
+        expect(await manager.connect('guild-b', 'voice-b', {} as any)).toBe(otherConnection);
+
+        await vi.advanceTimersByTimeAsync(59_999);
+        await expect(manager.connect('guild-a', 'voice-a', {} as any)).rejects.toMatchObject({
+            name: VoiceConnectionRateLimitError.name, retryAfterMs: 1
+        });
+        await vi.advanceTimersByTimeAsync(1);
         connection = createConnection();
         joinMock.mockReturnValue(connection);
         expect(await manager.connect('guild-a', 'voice-a', {} as any)).toBe(connection);
+    });
+
+    it('reports the same Discord voice cooldown through /connect and /play for different users', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(trackResolver, 'resolve').mockResolvedValue(makeTrack('requested'));
+        const guildId = 'command-cooldown-guild';
+        const createInteraction = (userId: string) => {
+            const interaction = {
+                guildId,
+                guild: {
+                    id: guildId,
+                    members: { fetch: vi.fn().mockResolvedValue({ voice: { channelId: 'voice-a' } }) },
+                    voiceAdapterCreator: {}
+                },
+                member: {},
+                user: { id: userId },
+                options: { getString: vi.fn().mockReturnValue('requested') },
+                deferred: false,
+                deferReply: vi.fn(async () => { interaction.deferred = true; }),
+                editReply: vi.fn().mockResolvedValue(undefined)
+            };
+            return interaction;
+        };
+
+        await guildAudioSessionManager.connect(guildId, 'voice-a', {} as any);
+        connection.state.networking.emit('close', 4021);
+        vi.advanceTimersByTime(10_500);
+
+        const connect = createInteraction('user-a');
+        const play = createInteraction('user-b');
+        await connectCommand.execute(connect as any);
+        await playCommand.execute(play as any);
+
+        const retry = expect.objectContaining({ content: expect.stringContaining('Try again in 50 seconds') });
+        expect(connect.editReply).toHaveBeenCalledExactlyOnceWith(retry);
+        expect(play.editReply).toHaveBeenCalledExactlyOnceWith(retry);
+        expect(joinMock).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(49_500);
     });
 
     it('clears a terminated call without applying a rate-limit cooldown', async () => {

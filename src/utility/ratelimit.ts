@@ -1,48 +1,35 @@
 import { logger } from './logger.js';
+
+export type RateLimitKey = `command:${string}:${string}` | `voice:${string}`;
+
+const log = logger.child({ component: 'cooldown' }, { inheritContext: false });
+
 export class RateLimit {
-    // Key: "userId:commandName" | Value: Expiration Timestamp (Date.now() + limit)
-    private static expirations: Map<string, number> = new Map(); 
-    private static limits: Map<string, number> = new Map();
+    private readonly cooldowns = new Map<RateLimitKey, {
+        expiresAt: number;
+        timer: NodeJS.Timeout;
+    }>();
 
-    public setLimit(commandName: string, limitInMs: number) {
-        RateLimit.limits.set(commandName, limitInMs);
+    public setLimit(key: RateLimitKey, durationMs: number): void {
+        const previous = this.cooldowns.get(key);
+        if (previous) clearTimeout(previous.timer);
+
+        const expiresAt = Date.now() + durationMs;
+        const timer = setTimeout(() => {
+            this.cooldowns.delete(key);
+            log.debug('cooldown.expired', 'Cooldown expired.', { key });
+        }, durationMs);
+        timer.unref();
+        this.cooldowns.set(key, { expiresAt, timer });
     }
 
-    public getTimeLeft(userId: string, commandName: string): number | undefined {
-        const key = this.getKey(userId, commandName);
-        const expiry = RateLimit.expirations.get(key);
-        if (!expiry) return undefined;
-        const now = Date.now();
-        return expiry > now ? expiry - now : 0;
-    }
+    public getTimeLeft(key: RateLimitKey): number | undefined {
+        const cooldown = this.cooldowns.get(key);
+        if (!cooldown) return undefined;
 
-    private getKey(userId: string, commandName: string): string {
-        return `${userId}:${commandName}`;
-    }
-
-    public isRateLimited(userId: string, commandName: string): boolean {
-        const limit = RateLimit.limits.get(commandName);
-        if (!limit) return false; // fast exit if command has no limit
-
-        const key = this.getKey(userId, commandName);
-        const expiry = RateLimit.expirations.get(key);
-        const now = Date.now();
-
-        // 1. Check if user is still on cooldown
-        if (expiry && now < expiry) {
-            return true;
-        }
-
-        // 2. Not limited? Set the NEW expiration time
-        RateLimit.expirations.set(key, now + limit);
-        
-        // 3. Cleanup: Automatically delete the key after the limit expires 
-        // (Prevents memory leaks - see note below)
-        setTimeout(() => {
-            RateLimit.expirations.delete(key);
-            logger.child({ component: 'cooldown' }, { inheritContext: false }).debug('cooldown.expired', 'Command cooldown expired.', { userId, command: commandName });
-        }, limit);
-
-        return false;
+        const remainingMs = cooldown.expiresAt - Date.now();
+        return remainingMs > 0 ? remainingMs : undefined;
     }
 }
+
+export const rateLimiter = new RateLimit();

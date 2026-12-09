@@ -12,8 +12,6 @@ import 'dotenv/config';
 import { loadCommands } from './commandLoader.js';
 import { deployCommands } from './deploy-commands.js';
 const { DISCORD_TOKEN, GUILD_ONLY } = process.env;
-import { RateLimit } from './utility/ratelimit.js';
-const rateLimiter = new RateLimit();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,10 +38,6 @@ const foldersPath = path.join(__dirname, 'commands');
     const loadedCommands = await loadCommands(foldersPath);
     for (const { command } of loadedCommands) {
         client.commands.set(command.data.name, command);
-        if (command.cooldown) {
-            rateLimiter.setLimit(command.data.name, command.cooldown);
-            logger.debug('cooldown.registered', 'Command cooldown registered.', { command: command.data.name, cooldownMs: command.cooldown });
-        }
     }
 
     // Deploy commands to Discord

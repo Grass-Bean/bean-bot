@@ -1,22 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
-
-const { rateLimitMock } = vi.hoisted(() => ({
-    rateLimitMock: {
-        isRateLimited: vi.fn(),
-        getTimeLeft: vi.fn(),
-        setLimit: vi.fn()
-    }
-}));
-
-vi.mock('../src/utility/ratelimit.js', () => ({
-    RateLimit: class {
-        isRateLimited = rateLimitMock.isRateLimited;
-        getTimeLeft = rateLimitMock.getTimeLeft;
-        setLimit = rateLimitMock.setLimit;
-    }
-}));
-
 import interactionEvent from '../src/events/interactionCreate.js';
 import readyEvent from '../src/events/ready.js';
 import { setCommandOutcome } from '../src/utility/logger.js';
@@ -37,13 +20,19 @@ const interaction = (overrides: Record<string, unknown> = {}) => ({
 describe('Discord event handlers', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        rateLimitMock.isRateLimited.mockReturnValue(false);
     });
 
+    afterEach(() => vi.useRealTimers());
+
     it('ignores interactions that are not slash commands', async () => {
-        const value = interaction({ isChatInputCommand: vi.fn().mockReturnValue(false) });
+        const execute = vi.fn();
+        const value = interaction({
+            isChatInputCommand: vi.fn().mockReturnValue(false),
+            client: { commands: new Map([['play', { execute }]]) }
+        });
         await interactionEvent.execute(value);
-        expect(rateLimitMock.isRateLimited).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+        expect(value.reply).not.toHaveBeenCalled();
     });
 
     it('logs and returns when no command is registered', async () => {
@@ -53,21 +42,41 @@ describe('Discord event handlers', () => {
         expect(JSON.parse(error.mock.calls[0][0])).toMatchObject({ event: 'command.missing', command: 'play' });
     });
 
-    it('enforces cooldowns with known and missing remaining times', async () => {
-        vi.spyOn(console, 'log').mockImplementation(() => undefined);
-        rateLimitMock.isRateLimited.mockReturnValue(true);
-        rateLimitMock.getTimeLeft.mockReturnValueOnce(1_234).mockReturnValueOnce(undefined);
-        const command = { execute: vi.fn() };
+    it('limits overlapping invocations per user and command until the original cooldown expires', async () => {
+        vi.useFakeTimers();
+        let finishFirst!: () => void;
+        const play = {
+            cooldown: 2_000,
+            execute: vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finishFirst = resolve; }))
+        };
+        const connect = { cooldown: 2_000, execute: vi.fn() };
+        const client = { commands: new Map([['cooldown-play', play], ['cooldown-connect', connect]]) };
+        const first = interaction({ client, commandName: 'cooldown-play' });
+        const repeat = interaction({ client, commandName: 'cooldown-play' });
 
-        for (const expected of ['1.23', '0']) {
-            const value = interaction({ client: { commands: new Map([['play', command]]) } });
-            await interactionEvent.execute(value);
-            expect(value.reply).toHaveBeenCalledWith({
-                content: expect.stringContaining(`${expected} seconds`),
-                flags: MessageFlags.Ephemeral
-            });
-        }
-        expect(command.execute).not.toHaveBeenCalled();
+        const pending = interactionEvent.execute(first);
+        vi.advanceTimersByTime(766);
+        await interactionEvent.execute(repeat);
+        expect(play.execute).toHaveBeenCalledExactlyOnceWith(first);
+        expect(repeat.reply).toHaveBeenCalledWith({
+            content: expect.stringContaining('1.23 seconds'),
+            flags: MessageFlags.Ephemeral
+        });
+        finishFirst();
+        await pending;
+
+        const otherUser = interaction({ client, commandName: 'cooldown-play', user: { id: 'user-b' } });
+        const otherCommand = interaction({ client, commandName: 'cooldown-connect' });
+        await interactionEvent.execute(otherUser);
+        await interactionEvent.execute(otherCommand);
+        expect(play.execute).toHaveBeenLastCalledWith(otherUser);
+        expect(connect.execute).toHaveBeenCalledExactlyOnceWith(otherCommand);
+
+        vi.advanceTimersByTime(1_234);
+        const afterExpiry = interaction({ client, commandName: 'cooldown-play' });
+        await interactionEvent.execute(afterExpiry);
+        expect(play.execute).toHaveBeenLastCalledWith(afterExpiry);
+        vi.runOnlyPendingTimers();
     });
 
     it('dispatches a registered command', async () => {
@@ -75,7 +84,8 @@ describe('Discord event handlers', () => {
         const command = { execute: vi.fn().mockResolvedValue(undefined) };
         const value = interaction({ client: { commands: new Map([['play', command]]) } });
         await interactionEvent.execute(value);
-        expect(command.execute).toHaveBeenCalledWith(value);
+        await interactionEvent.execute(value);
+        expect(command.execute.mock.calls).toEqual([[value], [value]]);
     });
 
     it('reports command errors through reply or follow-up', async () => {
