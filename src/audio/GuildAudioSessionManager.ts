@@ -727,30 +727,17 @@ export class GuildAudioSessionManager {
             session.announcementChannel = announcementChannel;
 
             try {
-                const resource = this.takePreload(session, track) ?? this.resources.createTrackResource(track, this.sessionFields(session));
-                session.current = resource;
-                log.info('audio.track_submitted', 'Track submitted to audio player.', { ...this.sessionFields(session), trackId: track.id, title: track.title, autoplay: track.autoplay ?? false });
-                session.player.play(resource);
-                this.autoplayCoordinator.recordStartedTrack(
-                    session.guildId,
-                    session.autoplay,
-                    track
-                );
-                this.startTrackWatchdog(session, resource);
-                this.notify(session, {
-                    embeds: [createNowPlayingEmbed(track, session.queue.size())]
-                });
-                this.reconcilePreload(session);
-                return;
+                this.submitTrack(session, track, this.takePreload(session, track));
             } catch (error) {
                 log.error('audio.track_submit_failed', 'Failed to submit track to audio player.', { ...this.sessionFields(session), trackId: track.id, title: track.title, error });
-                if (session.current) this.endReasons.set(session.current, 'failed');
-                this.releaseCurrent(session);
                 this.notify(
                     session,
                     `⚠️ **Couldn’t play ${escapeMarkdown(track.title)}**\nSkipping to the next track.`
                 );
+                continue;
             }
+            this.reconcilePreload(session);
+            return;
         }
     }
 
@@ -762,7 +749,6 @@ export class GuildAudioSessionManager {
             session.current
         ) return false;
 
-        let resource: BeanAudioResource | undefined;
         try {
             const track = await this.autoplayCoordinator.selectNext(
                 session.guildId,
@@ -771,31 +757,41 @@ export class GuildAudioSessionManager {
             );
             if (!track) return false;
 
-            resource = this.resources.createTrackResource(track, this.sessionFields(session));
-            session.current = resource;
-            log.info('audio.track_submitted', 'Autoplay track submitted to audio player.', { ...this.sessionFields(session), trackId: track.id, title: track.title, autoplay: true });
-            session.player.play(resource);
-            // Empty or failed selections must not renew the elevator inactivity deadline.
-            this.clearInactivityTimer(session);
-            this.autoplayCoordinator.recordStartedTrack(
-                session.guildId,
-                session.autoplay,
-                track
-            );
-            this.startTrackWatchdog(session, resource);
-            this.notify(session, {
-                embeds: [createNowPlayingEmbed(track, session.queue.size())]
-            });
+            this.submitTrack(session, track);
             return true;
         } catch (error) {
-            if (resource && session.current === resource) {
-                this.endReasons.set(resource, 'failed');
-                this.releaseCurrent(session);
-            }
             if (!session.closing) {
                 log.error('audio.autoplay_start_failed', 'Failed to start autoplay.', { ...this.sessionFields(session), error });
             }
             return false;
+        }
+    }
+
+    private submitTrack(
+        session: GuildAudioSession,
+        track: TrackMetadata,
+        preloadedResource?: BeanAudioResource
+    ): void {
+        const resource = preloadedResource ?? this.resources.createTrackResource(track, this.sessionFields(session));
+        session.current = resource;
+
+        try {
+            log.info('audio.track_submitted', 'Track submitted to audio player.', {
+                ...this.sessionFields(session), trackId: track.id, title: track.title, autoplay: track.autoplay ?? false
+            });
+            session.player.play(resource);
+            // Keep the elevator inactivity deadline until a track is accepted by the player.
+            this.clearInactivityTimer(session);
+            this.autoplayCoordinator.recordStartedTrack(session.guildId, session.autoplay, track);
+            this.startTrackWatchdog(session, resource);
+            this.notify(session, { embeds: [createNowPlayingEmbed(track, session.queue.size())] });
+        } catch (error) {
+            if (session.current === resource) {
+                this.clearTrackWatchdog(session);
+                this.endReasons.set(resource, 'failed');
+                this.releaseCurrent(session);
+            }
+            throw error;
         }
     }
 
