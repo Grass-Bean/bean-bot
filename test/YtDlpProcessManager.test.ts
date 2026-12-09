@@ -47,6 +47,82 @@ describe('YtDlpProcessManager', () => {
         })).toThrow(TypeError);
     });
 
+    it('reserves playback capacity and rejects work immediately without queuing', async () => {
+        const children = Array.from({ length: 3 }, createProcess);
+        spawnMock.mockImplementation(() => children.shift());
+        const manager = new YtDlpProcessManager({ maxProcesses: 2, reservedPlaybackSlots: 1 });
+        const background = manager.collect([], { timeoutMs: 10_000, maxStdoutBytes: 100 });
+        await expect(manager.collect([], { timeoutMs: 10_000, maxStdoutBytes: 100 })).rejects.toMatchObject({ code: 'BUSY' });
+        const playback = manager.stream([]);
+        expect(() => manager.stream([])).toThrow(expect.objectContaining({ code: 'BUSY' }));
+        expect(spawnMock).toHaveBeenCalledTimes(2);
+        // Close, not completion or cancellation, releases admission.
+        const first = spawnMock.mock.results[0].value as FakeProcess;
+        first.emit('close', 0, null);
+        await background;
+        const replacement = manager.stream([]);
+        (spawnMock.mock.results[1].value as FakeProcess).emit('close', 0, null);
+        (spawnMock.mock.results[2].value as FakeProcess).emit('close', 0, null);
+        await Promise.all([playback.completion, replacement.completion]);
+    });
+
+    it('keeps timed-out children accounted for and escalates a child that never closes', async () => {
+        vi.useFakeTimers();
+        const child = createProcess();
+        spawnMock.mockReturnValue(child);
+        const onStuckProcess = vi.fn();
+        const manager = new YtDlpProcessManager({ maxProcesses: 2, reservedPlaybackSlots: 1, forceKillTimeoutMs: 5, onStuckProcess });
+        const result = manager.collect([], { timeoutMs: 10, maxStdoutBytes: 100 });
+        const rejection = expect(result).rejects.toMatchObject({ code: 'TIMEOUT' });
+        await vi.advanceTimersByTimeAsync(10);
+        await rejection;
+        await expect(manager.collect([], { timeoutMs: 10, maxStdoutBytes: 100 })).rejects.toMatchObject({ code: 'BUSY' });
+        await vi.advanceTimersByTimeAsync(10);
+        expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+        expect(onStuckProcess).toHaveBeenCalledOnce();
+        await expect(manager.collect([], { timeoutMs: 10, maxStdoutBytes: 100 })).rejects.toMatchObject({ code: 'BUSY' });
+        child.emit('close', null, 'SIGKILL');
+        const next = createProcess();
+        spawnMock.mockReturnValue(next);
+        const recovered = manager.collect([], { timeoutMs: 10, maxStdoutBytes: 100 });
+        next.emit('close', 0, null);
+        await expect(recovered).resolves.toBeDefined();
+    });
+
+    it('keeps cancelled work accounted for until the child closes', async () => {
+        const child = createProcess();
+        spawnMock.mockReturnValue(child);
+        const controller = new AbortController();
+        const manager = new YtDlpProcessManager({ maxProcesses: 2, reservedPlaybackSlots: 1 });
+        const result = manager.collect([], { signal: controller.signal, timeoutMs: 1000, maxStdoutBytes: 100 });
+        controller.abort();
+        await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+        await expect(manager.collect([], { timeoutMs: 1000, maxStdoutBytes: 100 })).rejects.toMatchObject({ code: 'BUSY' });
+        child.emit('close', null, 'SIGTERM');
+        const next = createProcess();
+        spawnMock.mockReturnValue(next);
+        const recovered = manager.collect([], { timeoutMs: 1000, maxStdoutBytes: 100 });
+        next.emit('close', 0, null);
+        await expect(recovered).resolves.toBeDefined();
+    });
+
+    it('stops active children on shutdown and refuses new work', async () => {
+        const child = createProcess();
+        spawnMock.mockReturnValue(child);
+        const manager = new YtDlpProcessManager();
+        manager.stream([]);
+        const shutdown = manager.shutdown();
+        expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+        expect(() => manager.stream([])).toThrow(expect.objectContaining({ code: 'BUSY' }));
+        const completed = vi.fn();
+        void shutdown.then(completed);
+        await Promise.resolve();
+        expect(completed).not.toHaveBeenCalled();
+        child.emit('close', null, 'SIGTERM');
+        await shutdown;
+        expect(completed).toHaveBeenCalledOnce();
+    });
+
     it('collects bounded output and applies the configured command prefix', async () => {
         const child = createProcess();
         spawnMock.mockReturnValue(child);

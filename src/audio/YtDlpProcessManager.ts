@@ -14,6 +14,7 @@ export type YtDlpProcessErrorCode =
     | 'STDERR_FAILURE'
     | 'TIMEOUT'
     | 'CANCELLED'
+    | 'BUSY'
     | 'OUTPUT_LIMIT';
 
 export interface YtDlpProcessFailure extends Error {
@@ -26,6 +27,9 @@ export interface YtDlpProcessManagerOptions {
     commandArgs?: readonly string[];
     forceKillTimeoutMs?: number;
     maxStderrBytes?: number;
+    maxProcesses?: number;
+    reservedPlaybackSlots?: number;
+    onStuckProcess?: () => void;
 }
 
 export interface YtDlpCollectOptions {
@@ -65,7 +69,7 @@ export interface YtDlpProcessClient {
         args: readonly string[],
         options: YtDlpCollectOptions
     ): Promise<YtDlpCollectedOutput>;
-    stream(args: readonly string[]): YtDlpStreamHandle;
+    stream(args: readonly string[], purpose?: 'playback' | 'background'): YtDlpStreamHandle;
 }
 
 export class YtDlpProcessError extends Error implements YtDlpProcessFailure {
@@ -105,10 +109,23 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
     private readonly commandArgs: readonly string[];
     private readonly forceKillTimeoutMs: number;
     private readonly maxStderrBytes: number;
+    private readonly maxProcesses: number;
+    private readonly reservedPlaybackSlots: number;
+    private readonly onStuckProcess: () => void;
+    private activeProcesses = 0;
+    private backgroundProcesses = 0;
+    private shuttingDown = false;
+    private readonly activeStops = new Set<() => Promise<void>>();
 
     public constructor(options: YtDlpProcessManagerOptions = {}) {
         this.command = options.command ?? 'yt-dlp';
         this.commandArgs = [...(options.commandArgs ?? [])];
+        this.maxProcesses = requireIntegerOption('maxProcesses', options.maxProcesses ?? 12, 1000);
+        this.reservedPlaybackSlots = requireIntegerOption('reservedPlaybackSlots', options.reservedPlaybackSlots ?? 4, this.maxProcesses);
+        this.onStuckProcess = options.onStuckProcess ?? (() => {
+            console.error('yt-dlp did not close after termination; exiting for supervisor restart.');
+            process.exit(1);
+        });
         this.forceKillTimeoutMs = requireIntegerOption(
             'forceKillTimeoutMs',
             options.forceKillTimeoutMs ?? 2_000,
@@ -141,7 +158,7 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
             throw new YtDlpProcessError('yt-dlp operation was cancelled.', 'CANCELLED');
         }
 
-        const handle = this.stream(args);
+        const handle = this.stream(args, 'background');
 
         return new Promise<YtDlpCollectedOutput>((resolve, reject) => {
             const stdoutChunks: Buffer[] = [];
@@ -227,10 +244,19 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
         });
     }
 
-    public stream(args: readonly string[]): YtDlpStreamHandle {
+    public stream(args: readonly string[], purpose: 'playback' | 'background' = 'playback'): YtDlpStreamHandle {
         if (!args.every(argument => typeof argument === 'string')) {
             throw new TypeError('args must contain only strings.');
         }
+
+        // Admission has no waiting queue: reject immediately when full. This
+        // also prevents metadata and speculative preloads occupying playback slots.
+        if (this.shuttingDown || this.activeProcesses >= this.maxProcesses ||
+            (purpose === 'background' && this.backgroundProcesses >= this.maxProcesses - this.reservedPlaybackSlots)) {
+            throw new YtDlpProcessError('Media service is busy. Please try again shortly.', 'BUSY');
+        }
+        this.activeProcesses++;
+        if (purpose === 'background') this.backgroundProcesses++;
 
         let child: ChildProcessWithoutNullStreams;
         try {
@@ -240,6 +266,8 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
                 { windowsHide: true }
             );
         } catch (error) {
+            this.activeProcesses--;
+            if (purpose === 'background') this.backgroundProcesses--;
             const cause = asError(error);
             throw new YtDlpProcessError(
                 `Failed to start yt-dlp: ${cause.message}`,
@@ -254,6 +282,7 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
         let processClosed = false;
         let outcomeSettled = false;
         let forceKillTimer: NodeJS.Timeout | undefined;
+        let stuckTimer: NodeJS.Timeout | undefined;
         let resolveCompletion!: (outcome: YtDlpProcessOutcome) => void;
         let resolveClosed!: () => void;
 
@@ -300,23 +329,20 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
             if (stopRequested) return closed;
             stopRequested = true;
             detachAndDrainOutput();
+            if (processClosed) return closed;
 
-            if (hasExited()) return closed;
-
-            try {
-                child.kill('SIGTERM');
-            } catch {
-                return closed;
+            if (!hasExited()) {
+                try { child.kill('SIGTERM'); } catch { /* Escalate and supervise below. */ }
             }
-            if (hasExited()) return closed;
 
             forceKillTimer = setTimeout(() => {
                 forceKillTimer = undefined;
-                if (hasExited()) return;
-                try {
-                    child.kill('SIGKILL');
-                } catch {
-                    // The close/error events remain authoritative if termination races.
+                if (!hasExited()) {
+                    try { child.kill('SIGKILL'); } catch { /* Supervisor handles a stuck child. */ }
+                }
+                if (!processClosed) {
+                    stuckTimer = setTimeout(() => { if (!processClosed) this.onStuckProcess(); }, this.forceKillTimeoutMs);
+                    stuckTimer.unref();
                 }
             }, this.forceKillTimeoutMs);
             forceKillTimer.unref();
@@ -361,6 +387,10 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
         child.once('close', (exitCode, signal) => {
             processClosed = true;
             clearForceKillTimer();
+            if (stuckTimer) clearTimeout(stuckTimer);
+            this.activeStops.delete(stop);
+            this.activeProcesses--;
+            if (purpose === 'background') this.backgroundProcesses--;
             resolveClosed();
 
             if (outcomeSettled) return;
@@ -387,7 +417,13 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
             settle({ status: 'failed', exitCode, signal, error });
         });
 
+        this.activeStops.add(stop);
         return { stdout: child.stdout, completion, stop };
+    }
+
+    public async shutdown(): Promise<void> {
+        this.shuttingDown = true;
+        await Promise.all([...this.activeStops].map(stop => stop()));
     }
 }
 

@@ -73,7 +73,7 @@ describe('AudioResourceManager', () => {
         expect(manager.createTrackResource(track)).toBe(resource);
         expect(processes.stream).toHaveBeenCalledWith(expect.arrayContaining([
             '--ignore-config', '--no-playlist', '--', track.url
-        ]));
+        ]), 'playback');
         expect(createAudioResourceMock).toHaveBeenCalledWith(handle.stdout, {
             inputType: StreamType.Arbitrary,
             inlineVolume: true,
@@ -259,6 +259,20 @@ describe('AudioResourceManager', () => {
             }
         });
         expect(elevator.volume?.setVolume).toHaveBeenCalledWith(0.5);
+    });
+
+    it('creates a releasable raw silence fallback without an asset', () => {
+        const elevator = createResource({ kind: 'elevator', id: 'elevator', title: 'Elevator Music' });
+        createAudioResourceMock.mockReturnValue(elevator);
+        const manager = new AudioResourceManager();
+
+        manager.createElevatorResource();
+        const [source, options] = createAudioResourceMock.mock.calls[0];
+        expect(options.inputType).toBe(StreamType.Raw);
+        expect(source.read(3840)).toEqual(Buffer.alloc(3840));
+        source.destroy();
+        manager.release(elevator);
+        expect(manager.isReleased(elevator)).toBe(true);
     });
 
     it('releases unregistered and elevator resources safely', () => {

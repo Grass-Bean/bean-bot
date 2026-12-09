@@ -19,6 +19,12 @@ export default {
 
             log.debug('command.started', 'Command received.');
             try {
+                const scope = interaction.client.commandScope;
+                if (!scope || (scope.mode === 'guild' && interaction.guildId !== scope.guildId)) {
+                    setCommandOutcome('rejected', 'out_of_scope');
+                    await interaction.reply({ content: 'This command is not available here.', flags: MessageFlags.Ephemeral });
+                    return;
+                }
                 if (!command) {
                     setCommandOutcome('failed', 'unknown_command');
                     log.error('command.missing', 'No registered command matched this interaction.');

@@ -16,6 +16,8 @@ const getResolverErrorMessage = (error: TrackResolverError): string => {
             return 'The media lookup timed out. Please try again.';
         case 'CANCELLED':
             return 'The media lookup was cancelled.';
+        case 'BUSY':
+            return 'The media service is busy. Please try again shortly.';
         default:
             return 'Try another song name or paste a supported media link.';
     }
@@ -78,7 +80,7 @@ export default {
             });
 
         } catch (error) {
-            const expected = error instanceof TrackResolverError && ['INVALID_INPUT', 'UNSUPPORTED_URL', 'CANCELLED'].includes(error.code);
+            const expected = error instanceof TrackResolverError && ['INVALID_INPUT', 'UNSUPPORTED_URL', 'CANCELLED', 'BUSY'].includes(error.code);
             setCommandOutcome(expected ? 'rejected' : 'failed', error instanceof TrackResolverError ? error.code : 'play_error');
             reportError(logger, 'command.play_failed', 'Could not add the requested track.', error, { component: 'resolver' }, expected ? 'info' : 'error');
 

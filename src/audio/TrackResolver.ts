@@ -19,6 +19,7 @@ export type TrackResolverErrorCode =
     | 'UNSUPPORTED_URL'
     | 'TIMEOUT'
     | 'CANCELLED'
+    | 'BUSY'
     | 'PROCESS_FAILURE'
     | 'OUTPUT_LIMIT'
     | 'INVALID_RESPONSE';
@@ -298,6 +299,7 @@ export class TrackResolver {
         }
 
         if (error.code === 'CANCELLED') return createCancellationError(error);
+        if (error.code === 'BUSY') return new TrackResolverError(error.message, 'BUSY', { cause: error });
         if (error.code === 'TIMEOUT') {
             return new TrackResolverError('Track metadata lookup timed out.', 'TIMEOUT', { cause: error });
         }

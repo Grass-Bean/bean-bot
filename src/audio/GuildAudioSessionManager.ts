@@ -117,6 +117,7 @@ export class VoiceConnectionRateLimitError extends Error {
 
 export class GuildAudioSessionManager {
     private readonly sessions = new Map<string, GuildAudioSession>();
+    private shuttingDown = false;
     private readonly startedResources = new WeakSet<BeanAudioResource>();
     private readonly endedResources = new WeakSet<BeanAudioResource>();
     private readonly endReasons = new WeakMap<BeanAudioResource, string>();
@@ -160,6 +161,7 @@ export class GuildAudioSessionManager {
         channelId: string,
         adapterCreator: DiscordGatewayAdapterCreator
     ): Promise<VoiceConnection> {
+        if (this.shuttingDown) throw new Error('Audio service is shutting down.');
         const cooldownRemainingMs = this.rateLimiter.getTimeLeft(`voice:${guildId}`);
         if (cooldownRemainingMs !== undefined) {
             throw new VoiceConnectionRateLimitError(cooldownRemainingMs);
@@ -417,6 +419,11 @@ export class GuildAudioSessionManager {
         const session = this.sessions.get(guildId);
         if (!session) return false;
         return this.closeSession(session, true, reason);
+    }
+
+    public shutdown(): void {
+        this.shuttingDown = true;
+        for (const session of [...this.sessions.values()]) this.closeSession(session, true, 'shutdown');
     }
 
     public getSnapshot(guildId: string): AudioQueueSnapshot {

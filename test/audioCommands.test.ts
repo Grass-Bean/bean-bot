@@ -237,6 +237,7 @@ describe('audio commands', () => {
             ['UNSUPPORTED_URL', 'bad host', 'bad host'],
             ['TIMEOUT', 'timeout', 'The media lookup timed out. Please try again.'],
             ['CANCELLED', 'cancelled', 'The media lookup was cancelled.'],
+            ['BUSY', 'busy', 'The media service is busy. Please try again shortly.'],
             ['PROCESS_FAILURE', 'failed', 'Try another song name or paste a supported media link.']
         ] as const)('maps resolver error %s to a safe reply', async (code, sourceMessage, response) => {
             vi.spyOn(console, 'error').mockImplementation(() => undefined);

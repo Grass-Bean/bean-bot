@@ -20,11 +20,11 @@ export function sanitizeErrorMessage(message: string): string {
 const log = logger.child({ component: 'runtime' }, { inheritContext: false });
 
 export function logUnhandledRejection(reason: unknown): void {
-    reportError(log, 'process.unhandled_rejection', 'Unhandled rejection; process remains running.', reason);
+    reportError(log, 'process.unhandled_rejection', 'Unhandled rejection; worker will exit.', reason);
 }
 
 export function logUncaughtException(error: unknown): void {
-    reportError(log, 'process.uncaught_exception', 'Uncaught exception; process remains running.', error);
+    reportError(log, 'process.uncaught_exception', 'Uncaught exception; worker will exit.', error);
 }
 
 export function attachClientLogging(client: Client): void {

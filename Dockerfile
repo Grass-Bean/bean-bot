@@ -13,9 +13,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY tsconfig.json ./
-COPY ./assets ./assets
 COPY ./src ./src
 
 RUN npm run build
 
-CMD ["npm", "start"]
+CMD ["node", "--enable-source-maps", "--trace-warnings", "dist/index.js"]

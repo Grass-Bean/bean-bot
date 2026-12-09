@@ -201,6 +201,17 @@ describe('GuildAudioSessionManager', () => {
         expect(resources.createElevatorResource).not.toHaveBeenCalled();
     });
 
+    it('shuts down sessions and refuses new connections', async () => {
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+        const current = resources.createTrackResource.mock.results[0]!.value;
+        manager.shutdown();
+        expect(resources.release).toHaveBeenCalledWith(current);
+        expect(connection.destroy).toHaveBeenCalledOnce();
+        await expect(manager.connect('guild-b', 'voice-b', {} as any)).rejects.toThrow('shutting down');
+    });
+
     it('waits for a connecting session and destroys it when readiness fails', async () => {
         connection = createConnection(VoiceConnectionStatus.Connecting);
         joinMock.mockReturnValue(connection);

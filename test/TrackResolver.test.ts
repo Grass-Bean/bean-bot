@@ -205,6 +205,7 @@ describe('TrackResolver', () => {
 
     it.each([
         ['CANCELLED', 'CANCELLED'],
+        ['BUSY', 'BUSY'],
         ['TIMEOUT', 'TIMEOUT'],
         ['OUTPUT_LIMIT', 'OUTPUT_LIMIT']
     ] as const)('maps manager failure %s to resolver failure %s', async (sourceCode, targetCode) => {

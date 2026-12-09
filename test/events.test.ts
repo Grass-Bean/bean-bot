@@ -6,7 +6,6 @@ import { setCommandOutcome } from '../src/utility/logger.js';
 
 const interaction = (overrides: Record<string, unknown> = {}) => ({
     isChatInputCommand: vi.fn().mockReturnValue(true),
-    client: { commands: new Map() },
     commandName: 'play',
     id: 'interaction-a', guildId: 'guild-a', channelId: 'channel-a',
     user: { id: 'user-a' },
@@ -14,7 +13,8 @@ const interaction = (overrides: Record<string, unknown> = {}) => ({
     deferred: false,
     reply: vi.fn().mockResolvedValue(undefined),
     followUp: vi.fn().mockResolvedValue(undefined),
-    ...overrides
+    ...overrides,
+    client: { commandScope: { mode: 'global' }, commands: new Map(), ...(overrides.client as object ?? {}) }
 }) as any;
 
 describe('Discord event handlers', () => {
@@ -86,6 +86,32 @@ describe('Discord event handlers', () => {
         await interactionEvent.execute(value);
         await interactionEvent.execute(value);
         expect(command.execute.mock.calls).toEqual([[value], [value]]);
+    });
+
+    it('rejects stale global commands outside the configured guild before dispatch', async () => {
+        const execute = vi.fn();
+        const client = { commands: new Map([['play', { execute }]]), commandScope: { mode: 'guild', guildId: 'guild-a' } };
+        for (const guildId of ['guild-b', null]) {
+            const value = interaction({ client, guildId });
+            await interactionEvent.execute(value);
+            expect(value.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
+        }
+        expect(execute).not.toHaveBeenCalled();
+        const allowed = interaction({ client, guildId: 'guild-a' });
+        await interactionEvent.execute(allowed);
+        expect(execute).toHaveBeenCalledExactlyOnceWith(allowed);
+    });
+
+    it('allows global commands in DMs and rejects a missing scope', async () => {
+        const execute = vi.fn();
+        const commands = new Map([['play', { execute }]]);
+        const global = interaction({ client: { commands, commandScope: { mode: 'global' } }, guildId: null });
+        await interactionEvent.execute(global);
+        expect(execute).toHaveBeenCalledExactlyOnceWith(global);
+        const unconfigured = interaction({ client: { commands, commandScope: undefined } });
+        await interactionEvent.execute(unconfigured);
+        expect(execute).toHaveBeenCalledOnce();
+        expect(unconfigured.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
     });
 
     it('reports command errors through reply or follow-up', async () => {

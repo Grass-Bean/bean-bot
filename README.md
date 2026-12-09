@@ -4,11 +4,19 @@ Successor of goon-bot
 
 honestly only good for media playing
 
-`/autoplay` continues playback from the most recently played YouTube track's mix when the queue is empty. It takes the first YouTube recommendation that is outside the last 50 plays. Both manually requested and autoplay tracks count toward that window; repeats count as separate plays. Other media leaves the YouTube seed in place. Without a YouTube seed or an eligible recommendation, the session returns to elevator music.
+`/autoplay` continues playback from the most recently played YouTube track's mix when the queue is empty. It takes the first YouTube recommendation that is outside the last 50 plays. Both manually requested and autoplay tracks count toward that window; repeats count as separate plays. Other media leaves the YouTube seed in place. Without a YouTube seed or an eligible recommendation, the session plays silence until the inactivity timeout or another track is queued.
 
 ## Updating slash commands
 
-Rebuild and restart the bot to deploy an updated command list. For a local install, run `npm install`, `npm run build`, then `npm start`. On startup, the bot replaces the registered slash commands for `GUILD_ID` when `GUILD_ONLY=true`, or globally otherwise. Retired commands disappear from that scope after a successful refresh.
+Rebuild and restart the bot to deploy an updated command list. For a local install, run `npm install`, `npm run build`, then `npm start`. Set `GUILD_ONLY` to exactly `true` or `false`. When `true`, also set `GUILD_ID` to the intended numeric Discord guild ID; commands are registered there and interactions from all other guilds and DMs are rejected. When `false`, commands are registered globally and `GUILD_ID` is optional. Startup replaces commands in the selected scope only.
+
+When migrating from global to guild mode, deploy guild mode first and verify it, then remove the old global registrations using Discord's bulk overwrite global application commands endpoint with an empty array. This removes **all** global commands for that application, so coordinate with any other application deployments first. The guild-mode dispatch guard rejects stale global interactions while Discord propagates the removal. Switching back to global mode does not remove old guild-specific registrations; remove those separately if they are no longer wanted.
+
+## Media capacity
+
+The bot runs at most 12 yt-dlp processes at once. Metadata lookups and speculative preloads may occupy at most eight of those slots, leaving four available for playback. Metadata requests beyond capacity receive a busy response rather than waiting in an unbounded queue; a preload is skipped when capacity is unavailable. A stopped process retains its slot until it closes; if it does not close after termination and forced termination, the bot exits so its supervisor can restart it. Docker Compose is configured to restart the bot.
+
+The worker tracks readiness after Discord connects and clears it on shard disconnect or shutdown. On SIGTERM or SIGINT it closes audio sessions, disconnects Discord, and stops media children; cleanup has an eight-second deadline. An uncaught exception, unhandled rejection, startup failure, or shutdown timeout exits nonzero. A supervisor should restart failed workers; the supplied Compose configuration does this. Readiness is internal and is not exposed as a network health endpoint.
 
 ## Logging
 
@@ -48,7 +56,7 @@ Useful events:
 | `voice.recovery_*`, `voice.websocket_closed`, `voice.cooldown_started` | Recovery progress/results, close codes, and temporary voice cooldowns |
 | `audio.session_closed` | Session cleared, with the closure reason |
 | `command.error_response_failed`, `pagination.*`, `audio.notification_failed` | Failure delivering or cleaning up Discord messages |
-| `process.unhandled_rejection`, `process.uncaught_exception` | Global failure; the process remains running under the existing policy |
+| `process.unhandled_rejection`, `process.uncaught_exception` | Fatal global failure; the worker exits for supervisor restart |
 
 Use `LOG_LEVEL=debug` for command starts, buffering/state changes, autoplay cache/selection details, preloads, and cooldown housekeeping. Info includes normal commands, queue/playback activity, and lifecycle. Warnings describe recoverable disruptions; errors describe failed operations. An accepted `/play` command can finish successfully before playback later fails; correlate those records using the queued track ID.
 

@@ -1,6 +1,5 @@
 import { createAudioResource, StreamType } from '@discordjs/voice';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
 import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
 import { ytDlpProcessManager, type YtDlpProcessClient, type YtDlpProcessFailure } from './YtDlpProcessManager.js';
 import { logger, type LogFields } from '../utility/logger.js';
@@ -23,9 +22,6 @@ export function reportResourceFailure(resource: BeanAudioResource, error: Error,
     });
 }
 
-const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
-const defaultElevatorMusicPath = path.resolve(moduleDirectory, '../../assets/elevator.mp3');
-
 export interface AudioResourceManagerOptions {
     elevatorMusicPath?: string;
     processes?: YtDlpProcessClient;
@@ -36,11 +32,11 @@ export class AudioResourceManager {
     private readonly releasedResources = new WeakSet<BeanAudioResource>();
     private readonly deliberatelyReleasedResources = new WeakSet<BeanAudioResource>();
     private readonly processes: YtDlpProcessClient;
-    private readonly elevatorMusicPath: string;
+    private readonly elevatorMusicPath?: string;
 
     public constructor(options: AudioResourceManagerOptions = {}) {
         this.processes = options.processes ?? ytDlpProcessManager;
-        this.elevatorMusicPath = options.elevatorMusicPath ?? defaultElevatorMusicPath;
+        this.elevatorMusicPath = options.elevatorMusicPath;
     }
 
     public createTrackResource(metadata: TrackMetadata, context: LogFields = {}): BeanAudioResource {
@@ -54,7 +50,7 @@ export class AudioResourceManager {
             '--extractor-args', 'youtube:player_client=default',
             '--',
             metadata.url
-        ]);
+        ], context.phase === 'preload' ? 'background' : 'playback');
 
         let resource: BeanAudioResource | undefined;
 
@@ -97,7 +93,13 @@ export class AudioResourceManager {
     }
 
     public createElevatorResource(): BeanAudioResource {
-        const resource = createAudioResource<AudioMetadata>(this.elevatorMusicPath, {
+        // 20 ms of signed 16-bit, 48 kHz stereo PCM per frame. The stream
+        // produces silence on demand until the session releases the resource.
+        const silence = () => new Readable({
+            read() { this.push(Buffer.alloc(3840)); }
+        });
+        const resource = createAudioResource<AudioMetadata>(this.elevatorMusicPath ?? silence(), {
+            ...(this.elevatorMusicPath ? {} : { inputType: StreamType.Raw }),
             inlineVolume: true,
             metadata: {
                 kind: 'elevator',
