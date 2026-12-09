@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MessageFlags, TextChannel } from 'discord.js';
+import { ChannelType, InteractionContextType, MessageFlags } from 'discord.js';
 
 const { axiosPostMock } = vi.hoisted(() => ({ axiosPostMock: vi.fn() }));
 vi.mock('axios', () => ({ default: { post: axiosPostMock } }));
@@ -7,7 +7,8 @@ vi.mock('axios', () => ({ default: { post: axiosPostMock } }));
 import lewdCommand from '../src/commands/nsfw/lewd.js';
 
 const interaction = (overrides: Record<string, unknown> = {}) => ({
-    channel: {},
+    guildId: 'guild-a',
+    channel: { type: ChannelType.GuildText, guildId: 'guild-a', nsfw: true },
     reply: vi.fn().mockResolvedValue(undefined),
     deferReply: vi.fn().mockResolvedValue(undefined),
     editReply: vi.fn().mockResolvedValue(undefined),
@@ -20,8 +21,7 @@ describe('/lewd', () => {
     });
 
     it('rejects use in a non-NSFW text channel', async () => {
-        const channel = Object.create(TextChannel.prototype);
-        channel.nsfw = false;
+        const channel = { type: ChannelType.GuildText, guildId: 'guild-a', nsfw: false };
         const commandInteraction = interaction({ channel });
 
         await lewdCommand.execute(commandInteraction);
@@ -30,6 +30,41 @@ describe('/lewd', () => {
             flags: MessageFlags.Ephemeral
         });
         expect(commandInteraction.deferReply).not.toHaveBeenCalled();
+    });
+
+    it('registers as age-restricted and available only in guilds', () => {
+        expect(lewdCommand.data.toJSON()).toMatchObject({ nsfw: true, contexts: [InteractionContextType.Guild] });
+    });
+
+    it.each([
+        { guildId: null, channel: null },
+        { guildId: 'guild-a', channel: null },
+        { guildId: 'guild-a', channel: { type: ChannelType.DM } },
+        { guildId: 'guild-a', channel: { type: ChannelType.GuildVoice, guildId: 'guild-a', nsfw: true } },
+        { guildId: 'guild-a', channel: { type: ChannelType.GuildText, guildId: 'guild-b', nsfw: true } },
+        { guildId: 'guild-a', channel: { type: ChannelType.PublicThread, guildId: 'guild-a', parent: null } },
+        { guildId: 'guild-a', channel: { type: ChannelType.PublicThread, guildId: 'guild-a', parent: { type: ChannelType.GuildText, guildId: 'guild-a', nsfw: false } } },
+        { guildId: 'guild-a', channel: { type: ChannelType.PublicThread, guildId: 'guild-a', parent: { type: ChannelType.GuildText, guildId: 'guild-b', nsfw: true } } },
+        { guildId: 'guild-a', channel: { type: ChannelType.PublicThread, guildId: 'guild-a', parent: { type: ChannelType.GuildVoice, guildId: 'guild-a', nsfw: true } } }
+    ])('rejects unresolved or disallowed channels before scraping', async overrides => {
+        const value = interaction(overrides);
+        await lewdCommand.execute(value);
+        expect(value.reply).toHaveBeenCalledWith(expect.objectContaining({ flags: MessageFlags.Ephemeral }));
+        expect(value.deferReply).not.toHaveBeenCalled();
+        expect(axiosPostMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [ChannelType.PublicThread, ChannelType.GuildForum],
+        [ChannelType.PublicThread, ChannelType.GuildMedia],
+        [ChannelType.PrivateThread, ChannelType.GuildText],
+        [ChannelType.AnnouncementThread, ChannelType.GuildAnnouncement]
+    ])('accepts thread type %s with age-restricted parent type %s', async (type, parentType) => {
+        axiosPostMock.mockResolvedValue({ data: { status: 'error' } });
+        const value = interaction({ channel: { type, guildId: 'guild-a', parent: { type: parentType, guildId: 'guild-a', nsfw: true } } });
+        await lewdCommand.execute(value);
+        expect(value.deferReply).toHaveBeenCalledOnce();
+        expect(axiosPostMock).toHaveBeenCalledOnce();
     });
 
     it('scrapes and renders normalized metadata', async () => {

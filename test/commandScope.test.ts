@@ -7,6 +7,7 @@ vi.mock('discord.js', async importOriginal => {
     return { ...actual, REST: class { setToken() { return this; } put = put; } };
 });
 import { deployCommands } from '../src/deploy-commands.js';
+import lewdCommand from '../src/commands/nsfw/lewd.js';
 
 describe('command scope', () => {
     afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
@@ -34,5 +35,15 @@ describe('command scope', () => {
             ['/applications/123/commands', { body: [] }],
             ['/applications/123/guilds/456/commands', { body: [] }]
         ]);
+    });
+
+    it('sends interaction contexts only when deploying global commands', async () => {
+        vi.stubEnv('CLIENT_ID', '123');
+        vi.stubEnv('DISCORD_TOKEN', 'test-token');
+        await deployCommands({ mode: 'global' }, [lewdCommand]);
+        await deployCommands({ mode: 'guild', guildId: '456' }, [lewdCommand]);
+        expect(put.mock.calls[0][1].body[0]).toMatchObject({ contexts: [0], nsfw: true });
+        expect(put.mock.calls[1][1].body[0]).not.toHaveProperty('contexts');
+        expect(put.mock.calls[1][1].body[0]).toMatchObject({ nsfw: true });
     });
 });

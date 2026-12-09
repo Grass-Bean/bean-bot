@@ -5,7 +5,8 @@ import {
     ActionRowBuilder, 
     ButtonBuilder, 
     ButtonStyle,
-    TextChannel,
+    ChannelType,
+    InteractionContextType,
     MessageFlags
 } from 'discord.js';
 import 'dotenv/config';
@@ -16,6 +17,22 @@ import { reportError } from '../../utility/errorHandler.js';
 
 const { LEWD_COMMAND_PLACEHOLDER } = process.env;
 const FLARESOLVERR_URL = 'http://flaresolverr:8191/v1';
+
+function isAllowedChannel(interaction: ChatInputCommandInteraction): boolean {
+    const channel = interaction.channel;
+    if (!interaction.guildId || !channel || !('guildId' in channel) || channel.guildId !== interaction.guildId) return false;
+
+    if (channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement) {
+        return channel.nsfw === true;
+    }
+    if (channel.type === ChannelType.PublicThread || channel.type === ChannelType.PrivateThread || channel.type === ChannelType.AnnouncementThread) {
+        const parent = channel.parent;
+        return !!parent && parent.guildId === interaction.guildId && parent.nsfw === true &&
+            (parent.type === ChannelType.GuildText || parent.type === ChannelType.GuildAnnouncement ||
+                parent.type === ChannelType.GuildForum || parent.type === ChannelType.GuildMedia);
+    }
+    return false;
+}
 
 // --- Interfaces ---
 interface DoujinData {
@@ -98,11 +115,11 @@ export default {
     data: new SlashCommandBuilder()
         .setName('lewd')
         .setDescription(':D')
-        .setNSFW(true), // 1. UI restriction
+        .setNSFW(true)
+        .setContexts(InteractionContextType.Guild),
 
     async execute(interaction: ChatInputCommandInteraction) {
-        // 2. Runtime Safety Check (Critical for Discord TOS)
-        if (interaction.channel instanceof TextChannel && !interaction.channel.nsfw) {
+        if (!isAllowedChannel(interaction)) {
             setCommandOutcome('rejected', 'nsfw_channel_required');
             await interaction.reply({ 
                 content: '❌ This command can only be used in NSFW channels!', 

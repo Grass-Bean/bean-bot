@@ -22,7 +22,13 @@ export async function deployCommands(
     const commandModules = loadedCommands ?? (await loadCommands(commandsDirectory))
         .map(({ command }) => command);
     const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = commandModules
-        .map(command => command.data.toJSON());
+        .map(command => {
+            const data = command.data.toJSON();
+            if (scope.mode === 'global') return data;
+            // Discord accepts interaction/installation contexts only for global commands.
+            const { contexts: _contexts, integration_types: _integrationTypes, ...guildData } = data;
+            return guildData;
+        });
 
     const rest = new REST().setToken(DISCORD_TOKEN);
     

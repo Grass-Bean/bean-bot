@@ -12,6 +12,8 @@ Rebuild and restart the bot to deploy an updated command list. For a local insta
 
 When migrating from global to guild mode, deploy guild mode first and verify it, then remove the old global registrations using Discord's bulk overwrite global application commands endpoint with an empty array. This removes **all** global commands for that application, so coordinate with any other application deployments first. The guild-mode dispatch guard rejects stale global interactions while Discord propagates the removal. Switching back to global mode does not remove old guild-specific registrations; remove those separately if they are no longer wanted.
 
+The `/lewd` command is available only in guild text or announcement channels marked age-restricted, and in threads whose text, announcement, forum, or media parent is marked age-restricted. Direct messages, unresolved channels and other channel types are rejected.
+
 ## Media capacity
 
 The container uses Debian's FFmpeg package pinned to `7:7.1.6-0+deb13u1`; its build checks which executable prism-media selects and decodes a local fixture. Review and update this pin when Debian publishes security fixes. Local installations must supply a maintained `ffmpeg` on PATH. Do not install `ffmpeg-static` alongside the bot: prism-media prefers it over the system executable.
