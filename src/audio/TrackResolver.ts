@@ -1,18 +1,11 @@
 import { randomUUID } from 'crypto';
-import type {
-    TrackMetadata,
-    TrackResolverErrorCode,
-    TrackResolverOptions,
-    YtDlpMetadata,
-    YtDlpProcessClient
-} from './types.js';
+import type { TrackMetadata } from './types.js';
 import {
     YtDlpProcessError,
-    ytDlpProcessManager
+    ytDlpProcessManager,
+    type YtDlpProcessClient
 } from './YtDlpProcessManager.js';
 import { getMediaKey, getYouTubeVideoId } from './mediaIdentity.js';
-
-export type { TrackResolverErrorCode, TrackResolverOptions } from './types.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_CONFIGURED_STDOUT_BYTES = 16 * 1024 * 1024;
@@ -20,6 +13,29 @@ const MAX_TRACK_TITLE_CHARACTERS = 200;
 const MAX_TRACK_URL_CHARACTERS = 1_000;
 const ALLOWED_MEDIA_HOSTS = ['youtube.com', 'youtube-nocookie.com', 'instagram.com'];
 const ALLOWED_SHORT_LINK_HOSTS = new Set(['youtu.be', 'instagr.am']);
+
+export type TrackResolverErrorCode =
+    | 'INVALID_INPUT'
+    | 'UNSUPPORTED_URL'
+    | 'TIMEOUT'
+    | 'CANCELLED'
+    | 'PROCESS_FAILURE'
+    | 'OUTPUT_LIMIT'
+    | 'INVALID_RESPONSE';
+
+export interface TrackResolverOptions {
+    timeoutMs?: number;
+    maxStdoutBytes?: number;
+    /** @deprecated Diagnostics are now carried by errors and sanitized by the shared logger. */
+    logDiagnostics?: boolean;
+}
+
+export interface YtDlpMetadata {
+    title: string;
+    webpage_url: string;
+    duration?: number | null;
+    thumbnail?: string | null;
+}
 
 export class TrackResolverError extends Error {
     public constructor(

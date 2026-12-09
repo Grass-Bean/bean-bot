@@ -1,5 +1,5 @@
 import { logger } from './utility/logger.js';
-import { attachClientLogging, logUnhandledRejection, logUncaughtException } from './utility/runtimeLogging.js';
+import { attachClientLogging, logUnhandledRejection, logUncaughtException, reportError } from './utility/errorHandler.js';
 
 // Preserve the existing policy: report global failures and keep the process alive.
 process.on('unhandledRejection', logUnhandledRejection);
@@ -58,7 +58,7 @@ const foldersPath = path.join(__dirname, 'commands');
 
         const execute = (...args: unknown[]) => {
             void Promise.resolve().then(() => event.execute(...args)).catch(error => {
-                logger.error('discord.event_failed', 'Discord event handler failed.', { eventName: event.name, error });
+                reportError(logger, 'discord.event_failed', 'Discord event handler failed.', error, { eventName: event.name });
             });
         };
         if (event.once) client.once(event.name, execute);
@@ -69,5 +69,5 @@ const foldersPath = path.join(__dirname, 'commands');
     await client.login(DISCORD_TOKEN);
     logger.info('bot.login_completed', 'Discord login completed.', { elapsedMs: Math.round(performance.now() - started) });
 })().catch(error => {
-    logger.error('bot.startup_failed', 'Bot startup failed; process survival policy is unchanged.', { error });
+    reportError(logger, 'bot.startup_failed', 'Bot startup failed; process survival policy is unchanged.', error);
 });

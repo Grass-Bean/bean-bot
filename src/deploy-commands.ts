@@ -5,6 +5,7 @@ import 'dotenv/config';
 import { loadCommands } from './commandLoader.js';
 import type { BotCommand } from './commandTypes.js';
 import { logger } from './utility/logger.js';
+import { reportError } from './utility/errorHandler.js';
 
 export async function deployCommands(
     guildOnly: boolean,
@@ -35,6 +36,6 @@ export async function deployCommands(
 
         logger.info('commands.deploy_completed', 'Application commands refreshed.', { ...context, elapsedMs: Math.round(performance.now() - started) });
     } catch (error) {
-        logger.error('commands.deploy_failed', 'Application command deployment failed; startup will continue.', { ...context, error, elapsedMs: Math.round(performance.now() - started) });
+        reportError(logger, 'commands.deploy_failed', 'Application command deployment failed; startup will continue.', error, { ...context, elapsedMs: Math.round(performance.now() - started) });
     }
 }

@@ -1,11 +1,12 @@
 import { logger } from './logger.js';
+import { reportError } from './errorHandler.js';
 
 /** Error-response delivery must not replace the already reported operation failure. */
 export async function sendCommandErrorResponse(operation: () => Promise<unknown>): Promise<void> {
     try {
         await operation();
     } catch (error) {
-        logger.error('command.error_response_failed', 'Could not send the command error response.', { component: 'commands', error });
+        reportError(logger, 'command.error_response_failed', 'Could not send the command error response.', error, { component: 'commands' });
     }
 }
 
@@ -28,7 +29,7 @@ export async function observeDiscordTask(interaction: InteractionContext, event:
         if (ignoreMissingMessage && (error as { code?: number } | null)?.code === 10008) {
             log.debug('pagination.message_gone', 'Pagination message no longer exists.');
         } else {
-            log.error(event, 'Discord pagination operation failed.', { error });
+            reportError(log, event, 'Discord pagination operation failed.', error);
         }
     }
 }

@@ -1,14 +1,19 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { attachClientLogging, logUnhandledRejection, logUncaughtException } from '../src/utility/runtimeLogging.js';
+import { attachClientLogging, logUnhandledRejection, logUncaughtException } from '../src/utility/errorHandler.js';
 
 describe('runtime logging', () => {
     it('logs global failures without exiting the process', () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('unexpected exit'); });
-        logUnhandledRejection('failed promise');
-        logUncaughtException(new Error('uncaught'));
-        expect(error.mock.calls.map(([line]) => JSON.parse(line).event)).toEqual(['process.unhandled_rejection', 'process.uncaught_exception']);
+        logUnhandledRejection(undefined);
+        logUncaughtException(new Error('Could not reach https://user:password@host/path?token=private#fragment'));
+        const entries = error.mock.calls.map(([line]) => JSON.parse(line));
+        expect(entries).toMatchObject([
+            { event: 'process.unhandled_rejection', error: { name: 'NonError', message: 'undefined' } },
+            { event: 'process.uncaught_exception', error: { message: 'Could not reach https://host/path?[redacted]#[redacted]' } }
+        ]);
+        expect(error.mock.calls[1][0]).not.toMatch(/user:password|token=private|#fragment/);
         expect(exit).not.toHaveBeenCalled();
     });
 

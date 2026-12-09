@@ -4,13 +4,42 @@ import {
     AUTOPLAY_CANDIDATE_LIMIT,
     AUTOPLAY_EXCLUSION_WINDOW_SIZE
 } from './autoplayConstants.js';
-import { getMediaKey } from './mediaIdentity.js';
+import { getMediaKey, type MediaKey } from './mediaIdentity.js';
 import { TrackPlaybackHistory } from './TrackPlaybackHistory.js';
 import { trackResolver } from './TrackResolver.js';
 import { logger } from '../utility/logger.js';
-import type { AutoplaySessionState, AutoplayTrackResolver, TrackMetadata } from './types.js';
+import { reportError } from '../utility/errorHandler.js';
+import type { TrackMetadata } from './types.js';
 
 const log = logger.child({ component: 'autoplay' }, { inheritContext: false });
+
+export interface AutoplaySessionState {
+    enabled: boolean;
+    controller?: AbortController;
+    history: TrackPlaybackHistory;
+    candidateCache?: AutoplayCandidateCacheEntry;
+    candidateLookup?: AutoplayCandidateLookup;
+}
+
+interface AutoplayCandidateCacheEntry {
+    seedKey: MediaKey;
+    candidates: readonly TrackMetadata[];
+    expiresAt: number;
+}
+
+interface AutoplayCandidateLookup {
+    seedKey: MediaKey;
+    controller: AbortController;
+    promise: Promise<readonly TrackMetadata[]>;
+}
+
+export interface AutoplayTrackResolver {
+    resolveAutoplayCandidates(
+        seed: TrackMetadata,
+        limit: number,
+        signal?: AbortSignal
+    ): Promise<readonly TrackMetadata[]>;
+}
 
 export interface AutoplayCoordinatorOptions {
     resolver?: AutoplayTrackResolver;
@@ -144,9 +173,7 @@ export class AutoplayCoordinator {
             return controller.signal.aborted ? [] : candidates;
         }).catch(error => {
             if (!controller.signal.aborted) {
-                log.error('autoplay.lookup_failed', 'Autoplay candidate lookup failed.', {
-                    guildId, seedTrackId: seed.id, title: seed.title, error
-                });
+                reportError(log, 'autoplay.lookup_failed', 'Autoplay candidate lookup failed.', error, { guildId, seedTrackId: seed.id, title: seed.title });
             } else {
                 log.debug('autoplay.lookup_cancelled', 'Autoplay candidate lookup cancelled.', {
                     guildId, seedTrackId: seed.id

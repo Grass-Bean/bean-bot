@@ -1,18 +1,10 @@
 import { createAudioResource, StreamType } from '@discordjs/voice';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-    AudioMetadata,
-    AudioResourceManagerOptions,
-    BeanAudioResource,
-    ElevatorMetadata,
-    TrackMetadata,
-    YtDlpProcessClient,
-    YtDlpProcessFailure
-} from './types.js';
-import { ytDlpProcessManager } from './YtDlpProcessManager.js';
-import { sanitizeLogText } from './sanitizeLogText.js';
+import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
+import { ytDlpProcessManager, type YtDlpProcessClient, type YtDlpProcessFailure } from './YtDlpProcessManager.js';
 import { logger, type LogFields } from '../utility/logger.js';
+import { reportError, sanitizeErrorMessage } from '../utility/errorHandler.js';
 
 const failures = new WeakMap<BeanAudioResource, Error>();
 const log = logger.child({ component: 'audio' }, { inheritContext: false });
@@ -23,14 +15,21 @@ export const getResourceFailure = (resource: BeanAudioResource): Error | undefin
 export function reportResourceFailure(resource: BeanAudioResource, error: Error, context: LogFields, event = 'audio.source_failed'): void {
     if (failures.has(resource)) return;
     failures.set(resource, error);
-    log.error(event, 'Audio resource failed.', {
-        ...context, trackId: resource.metadata?.id, title: resource.metadata?.title,
-        requestedBy: resource.metadata?.kind === 'track' ? resource.metadata.requestedBy : undefined, error
+    reportError(log, event, 'Audio resource failed.', error, {
+        ...context,
+        trackId: resource.metadata?.id,
+        title: resource.metadata?.title,
+        requestedBy: resource.metadata?.kind === 'track' ? resource.metadata.requestedBy : undefined
     });
 }
 
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultElevatorMusicPath = path.resolve(moduleDirectory, '../../assets/elevator.mp3');
+
+export interface AudioResourceManagerOptions {
+    elevatorMusicPath?: string;
+    processes?: YtDlpProcessClient;
+}
 
 export class AudioResourceManager {
     private readonly releasers = new WeakMap<BeanAudioResource, () => void>();
@@ -60,7 +59,7 @@ export class AudioResourceManager {
         let resource: BeanAudioResource | undefined;
 
         const describeFailure = (error: YtDlpProcessFailure) => {
-            const safeSummary = sanitizeLogText(error.message, 500);
+            const safeSummary = sanitizeErrorMessage(error.message);
             return new Error(safeSummary, { cause: error });
         };
 
@@ -98,14 +97,13 @@ export class AudioResourceManager {
     }
 
     public createElevatorResource(): BeanAudioResource {
-        const metadata: ElevatorMetadata = {
-            kind: 'elevator',
-            id: 'elevator',
-            title: 'Elevator Music'
-        };
         const resource = createAudioResource<AudioMetadata>(this.elevatorMusicPath, {
             inlineVolume: true,
-            metadata
+            metadata: {
+                kind: 'elevator',
+                id: 'elevator',
+                title: 'Elevator Music'
+            }
         });
 
         resource.volume?.setVolume(0.5);

@@ -13,14 +13,13 @@ vi.mock('@discordjs/voice', async (importOriginal) => {
 import { StreamType } from '@discordjs/voice';
 import { AudioResourceManager, getResourceFailure, reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
-import { YtDlpProcessError } from '../src/audio/YtDlpProcessManager.js';
-import type {
-    BeanAudioResource,
-    TrackMetadata,
-    YtDlpProcessClient,
-    YtDlpProcessOutcome,
-    YtDlpStreamHandle
-} from '../src/audio/types.js';
+import {
+    YtDlpProcessError,
+    type YtDlpProcessClient,
+    type YtDlpProcessOutcome,
+    type YtDlpStreamHandle
+} from '../src/audio/YtDlpProcessManager.js';
+import type { BeanAudioResource, TrackMetadata } from '../src/audio/types.js';
 
 const track: TrackMetadata = {
     kind: 'track',
@@ -146,7 +145,7 @@ describe('AudioResourceManager', () => {
             exitCode: null,
             signal: null,
             error: new YtDlpProcessError(
-                'Failed\nto start yt-dlp',
+                'Failed\nto start yt-dlp at https://host/path?token=private',
                 'SPAWN_FAILURE',
                 Buffer.from('private\u0000 detail')
             )
@@ -155,7 +154,7 @@ describe('AudioResourceManager', () => {
         await Promise.resolve();
 
         expect(destroySpy).toHaveBeenCalledWith(expect.objectContaining({
-            message: 'Failed to start yt-dlp', cause: expect.objectContaining({ code: 'SPAWN_FAILURE' })
+            message: 'Failed to start yt-dlp at https://host/path?[redacted]', cause: expect.objectContaining({ code: 'SPAWN_FAILURE' })
         }));
         expect(JSON.parse(errorSpy.mock.calls[0][0])).toMatchObject({ event: 'audio.source_failed', title: 'Track  A', error: { cause: { code: 'SPAWN_FAILURE', diagnostic: 'private  detail' } } });
         expect(handle.stop).not.toHaveBeenCalled();

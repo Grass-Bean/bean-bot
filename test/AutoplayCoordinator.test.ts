@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AutoplayCoordinator } from '../src/audio/AutoplayCoordinator.js';
-import type { AutoplayTrackResolver, TrackMetadata } from '../src/audio/types.js';
+import type { AutoplayTrackResolver } from '../src/audio/AutoplayCoordinator.js';
+import type { TrackMetadata } from '../src/audio/types.js';
 
 const track = (id: string, autoplay = false): TrackMetadata => ({
     kind: 'track',
