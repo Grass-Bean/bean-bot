@@ -7,53 +7,51 @@ describe('RateLimit', () => {
         vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     });
 
-    afterEach(() => {
-        vi.useRealTimers();
-    });
+    afterEach(() => vi.useRealTimers());
 
-    it('does not limit commands that have no configured cooldown', () => {
+    it('starts immediately and reports remaining time without extending the cooldown', () => {
         const limits = new RateLimit();
+        const key = 'command:user-a:play';
 
-        expect(limits.isRateLimited('user-a', 'unknown-command')).toBe(false);
-        expect(limits.getTimeLeft('user-a', 'unknown-command')).toBeUndefined();
-    });
-
-    it('starts a cooldown, reports the remaining time, and limits repeat use', () => {
-        const limits = new RateLimit();
-        limits.setLimit('play', 5_000);
-
-        expect(limits.isRateLimited('user-a', 'play')).toBe(false);
-        expect(limits.getTimeLeft('user-a', 'play')).toBe(5_000);
+        expect(limits.getTimeLeft(key)).toBeUndefined();
+        limits.setLimit(key, 5_000);
+        expect(limits.getTimeLeft(key)).toBe(5_000);
 
         vi.advanceTimersByTime(1_250);
-        expect(limits.isRateLimited('user-a', 'play')).toBe(true);
-        expect(limits.getTimeLeft('user-a', 'play')).toBe(3_750);
+        expect(limits.getTimeLeft(key)).toBe(3_750);
+        vi.advanceTimersByTime(3_750);
+        expect(limits.getTimeLeft(key)).toBeUndefined();
+        expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('isolates cooldowns by user and command and removes expired entries', () => {
-        const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    it('isolates cooldowns by scope, user, command, and guild', () => {
         const limits = new RateLimit();
-        limits.setLimit('queue', 100);
-        limits.setLimit('disconnect', 200);
+        limits.setLimit('command:123:play', 100);
+        limits.setLimit('voice:123', 200);
 
-        expect(limits.isRateLimited('user-a', 'queue')).toBe(false);
-        expect(limits.isRateLimited('user-b', 'queue')).toBe(false);
-        expect(limits.isRateLimited('user-a', 'disconnect')).toBe(false);
+        expect(limits.getTimeLeft('command:123:connect')).toBeUndefined();
+        expect(limits.getTimeLeft('command:456:play')).toBeUndefined();
+        expect(limits.getTimeLeft('voice:456')).toBeUndefined();
+        expect(limits.getTimeLeft('command:123:play')).toBe(100);
+        expect(limits.getTimeLeft('voice:123')).toBe(200);
 
         vi.advanceTimersByTime(100);
-        expect(limits.getTimeLeft('user-a', 'queue')).toBeUndefined();
-        expect(limits.isRateLimited('user-a', 'queue')).toBe(false);
-        expect(limits.getTimeLeft('user-a', 'disconnect')).toBe(100);
-        expect(log).not.toHaveBeenCalled(); // Cooldown housekeeping is debug-only.
+        expect(limits.getTimeLeft('command:123:play')).toBeUndefined();
+        expect(limits.getTimeLeft('voice:123')).toBe(100);
     });
 
-    it('shares configured limits and active cooldowns across instances', () => {
-        const first = new RateLimit();
-        const second = new RateLimit();
-        first.setLimit('shared-command', 1_000);
+    it('replaces the old timer when a cooldown is renewed', () => {
+        const limits = new RateLimit();
+        const key = 'voice:guild-a';
+        limits.setLimit(key, 100);
+        vi.advanceTimersByTime(50);
+        limits.setLimit(key, 200);
+        expect(vi.getTimerCount()).toBe(1);
 
-        expect(first.isRateLimited('shared-user', 'shared-command')).toBe(false);
-        expect(second.isRateLimited('shared-user', 'shared-command')).toBe(true);
-        expect(second.getTimeLeft('shared-user', 'shared-command')).toBe(1_000);
+        vi.advanceTimersByTime(50);
+        expect(limits.getTimeLeft(key)).toBe(150);
+        vi.advanceTimersByTime(150);
+        expect(limits.getTimeLeft(key)).toBeUndefined();
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
