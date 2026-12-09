@@ -37,12 +37,8 @@ import type { AudioResourceManager } from '../src/audio/AudioResourceManager.js'
 import { reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
 import { RateLimit } from '../src/utility/ratelimit.js';
-import type {
-    AudioMetadata,
-    AutoplayTrackResolver,
-    BeanAudioResource,
-    TrackMetadata
-} from '../src/audio/types.js';
+import type { AutoplayTrackResolver } from '../src/audio/AutoplayCoordinator.js';
+import type { AudioMetadata, BeanAudioResource, TrackMetadata } from '../src/audio/types.js';
 
 type FakeConnection = EventEmitter & {
     state: any;

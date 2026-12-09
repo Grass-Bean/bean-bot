@@ -14,23 +14,12 @@ import { Deque, MAX_QUEUE_SIZE } from './Deque.js';
 import { audioResourceManager, AudioResourceManager, getResourceFailure, reportResourceFailure } from './AudioResourceManager.js';
 import { logger, getLogContextFields, type LogFields } from '../utility/logger.js';
 import { rateLimiter, type RateLimit } from '../utility/ratelimit.js';
-import { AutoplayCoordinator } from './AutoplayCoordinator.js';
+import { AutoplayCoordinator, type AutoplaySessionState, type AutoplayTrackResolver } from './AutoplayCoordinator.js';
 import { createNowPlayingEmbed } from './audioPresentation.js';
 import { trackResolver } from './TrackResolver.js';
 import { AutoplaySelector } from './AutoplaySelector.js';
 import { VoiceRecoveryPolicy } from './VoiceRecoveryPolicy.js';
-import type {
-    AutoplayTrackResolver,
-    AudioMetadata,
-    AudioQueueSnapshot,
-    BeanAudioResource,
-    EnqueueResult,
-    GuildAudioSession,
-    QueuedTrack,
-    TrackMetadata,
-    VoiceRecovery,
-    VoiceRecoveryKind
-} from './types.js';
+import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
 
 const VOICE_CLOSE_CODE_DESCRIPTIONS: Readonly<Record<number, string>> = {
     4001: 'Unknown opcode',
@@ -54,6 +43,51 @@ const VOICE_CLOSE_CODE_DESCRIPTIONS: Readonly<Record<number, string>> = {
 const TERMINAL_VOICE_CLOSE_CODES = new Set([4021, 4022]);
 const INVALID_VOICE_SESSION_CLOSE_CODES = new Set([4006, 4009]);
 const log = logger.child({ component: 'audio' }, { inheritContext: false });
+
+export interface AudioQueueSnapshot {
+    current?: AudioMetadata;
+    pending: readonly TrackMetadata[];
+}
+
+export interface EnqueueResult {
+    accepted: boolean;
+    startsImmediately: boolean;
+    position: number;
+}
+
+interface QueuedTrack {
+    track: TrackMetadata;
+    announcementChannel: TextChannel | null;
+}
+
+type VoiceRecoveryKind = 'transient' | 'external-disconnect';
+
+interface VoiceRecovery {
+    kind: VoiceRecoveryKind;
+    controller: AbortController;
+    promise: Promise<void>;
+    interruptAttempt?: (error: Error) => void;
+}
+
+interface GuildAudioSession {
+    guildId: string;
+    channelId: string;
+    connection: VoiceConnection;
+    adapterCreator: DiscordGatewayAdapterCreator;
+    needsFreshVoiceSession?: boolean;
+    player: AudioPlayer;
+    queue: Deque<QueuedTrack>;
+    current?: BeanAudioResource;
+    preload?: BeanAudioResource;
+    inactivityTimer?: NodeJS.Timeout;
+    trackWatchdog?: NodeJS.Timeout;
+    announcementChannel: TextChannel | null;
+    transition: Promise<void>;
+    autoplay: AutoplaySessionState;
+    recovery?: VoiceRecovery;
+    hasBeenReady: boolean;
+    closing: boolean;
+}
 
 export interface GuildAudioSessionManagerOptions {
     resources?: AudioResourceManager;

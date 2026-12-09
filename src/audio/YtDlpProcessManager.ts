@@ -2,20 +2,71 @@ import {
     spawn,
     type ChildProcessWithoutNullStreams
 } from 'child_process';
-import type {
-    YtDlpCollectedOutput,
-    YtDlpCollectOptions,
-    YtDlpProcessClient,
-    YtDlpProcessErrorCode,
-    YtDlpProcessExit,
-    YtDlpProcessFailure,
-    YtDlpProcessManagerOptions,
-    YtDlpProcessOutcome,
-    YtDlpStreamHandle
-} from './types.js';
+import type { Readable } from 'node:stream';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+
+export type YtDlpProcessErrorCode =
+    | 'SPAWN_FAILURE'
+    | 'PROCESS_FAILURE'
+    | 'STDOUT_FAILURE'
+    | 'STDERR_FAILURE'
+    | 'TIMEOUT'
+    | 'CANCELLED'
+    | 'OUTPUT_LIMIT';
+
+export interface YtDlpProcessFailure extends Error {
+    readonly code: YtDlpProcessErrorCode;
+    readonly stderr: Buffer;
+}
+
+export interface YtDlpProcessManagerOptions {
+    command?: string;
+    commandArgs?: readonly string[];
+    forceKillTimeoutMs?: number;
+    maxStderrBytes?: number;
+}
+
+export interface YtDlpCollectOptions {
+    signal?: AbortSignal;
+    timeoutMs: number;
+    maxStdoutBytes: number;
+}
+
+export interface YtDlpCollectedOutput {
+    stdout: Buffer;
+    stderr: Buffer;
+}
+
+export interface YtDlpProcessExit {
+    exitCode: number | null;
+    signal: NodeJS.Signals | null;
+    stderr: Buffer;
+}
+
+export type YtDlpProcessOutcome =
+    | ({ status: 'succeeded' | 'stopped' } & YtDlpProcessExit)
+    | {
+        status: 'failed';
+        exitCode: number | null;
+        signal: NodeJS.Signals | null;
+        error: YtDlpProcessFailure;
+    };
+
+export interface YtDlpStreamHandle {
+    readonly stdout: Readable;
+    readonly completion: Promise<YtDlpProcessOutcome>;
+    stop(): Promise<void>;
+}
+
+export interface YtDlpProcessClient {
+    collect(
+        args: readonly string[],
+        options: YtDlpCollectOptions
+    ): Promise<YtDlpCollectedOutput>;
+    stream(args: readonly string[]): YtDlpStreamHandle;
+}
 
 export class YtDlpProcessError extends Error implements YtDlpProcessFailure {
     public constructor(

@@ -4,13 +4,41 @@ import {
     AUTOPLAY_CANDIDATE_LIMIT,
     AUTOPLAY_EXCLUSION_WINDOW_SIZE
 } from './autoplayConstants.js';
-import { getMediaKey } from './mediaIdentity.js';
+import { getMediaKey, type MediaKey } from './mediaIdentity.js';
 import { TrackPlaybackHistory } from './TrackPlaybackHistory.js';
 import { trackResolver } from './TrackResolver.js';
 import { logger } from '../utility/logger.js';
-import type { AutoplaySessionState, AutoplayTrackResolver, TrackMetadata } from './types.js';
+import type { TrackMetadata } from './types.js';
 
 const log = logger.child({ component: 'autoplay' }, { inheritContext: false });
+
+export interface AutoplaySessionState {
+    enabled: boolean;
+    controller?: AbortController;
+    history: TrackPlaybackHistory;
+    candidateCache?: AutoplayCandidateCacheEntry;
+    candidateLookup?: AutoplayCandidateLookup;
+}
+
+interface AutoplayCandidateCacheEntry {
+    seedKey: MediaKey;
+    candidates: readonly TrackMetadata[];
+    expiresAt: number;
+}
+
+interface AutoplayCandidateLookup {
+    seedKey: MediaKey;
+    controller: AbortController;
+    promise: Promise<readonly TrackMetadata[]>;
+}
+
+export interface AutoplayTrackResolver {
+    resolveAutoplayCandidates(
+        seed: TrackMetadata,
+        limit: number,
+        signal?: AbortSignal
+    ): Promise<readonly TrackMetadata[]>;
+}
 
 export interface AutoplayCoordinatorOptions {
     resolver?: AutoplayTrackResolver;

@@ -1,16 +1,8 @@
 import { createAudioResource, StreamType } from '@discordjs/voice';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-    AudioMetadata,
-    AudioResourceManagerOptions,
-    BeanAudioResource,
-    ElevatorMetadata,
-    TrackMetadata,
-    YtDlpProcessClient,
-    YtDlpProcessFailure
-} from './types.js';
-import { ytDlpProcessManager } from './YtDlpProcessManager.js';
+import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
+import { ytDlpProcessManager, type YtDlpProcessClient, type YtDlpProcessFailure } from './YtDlpProcessManager.js';
 import { sanitizeLogText } from './sanitizeLogText.js';
 import { logger, type LogFields } from '../utility/logger.js';
 
@@ -31,6 +23,11 @@ export function reportResourceFailure(resource: BeanAudioResource, error: Error,
 
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 const defaultElevatorMusicPath = path.resolve(moduleDirectory, '../../assets/elevator.mp3');
+
+export interface AudioResourceManagerOptions {
+    elevatorMusicPath?: string;
+    processes?: YtDlpProcessClient;
+}
 
 export class AudioResourceManager {
     private readonly releasers = new WeakMap<BeanAudioResource, () => void>();
@@ -98,14 +95,13 @@ export class AudioResourceManager {
     }
 
     public createElevatorResource(): BeanAudioResource {
-        const metadata: ElevatorMetadata = {
-            kind: 'elevator',
-            id: 'elevator',
-            title: 'Elevator Music'
-        };
         const resource = createAudioResource<AudioMetadata>(this.elevatorMusicPath, {
             inlineVolume: true,
-            metadata
+            metadata: {
+                kind: 'elevator',
+                id: 'elevator',
+                title: 'Elevator Music'
+            }
         });
 
         resource.volume?.setVolume(0.5);

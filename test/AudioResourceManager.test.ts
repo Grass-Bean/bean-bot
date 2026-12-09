@@ -13,14 +13,13 @@ vi.mock('@discordjs/voice', async (importOriginal) => {
 import { StreamType } from '@discordjs/voice';
 import { AudioResourceManager, getResourceFailure, reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
-import { YtDlpProcessError } from '../src/audio/YtDlpProcessManager.js';
-import type {
-    BeanAudioResource,
-    TrackMetadata,
-    YtDlpProcessClient,
-    YtDlpProcessOutcome,
-    YtDlpStreamHandle
-} from '../src/audio/types.js';
+import {
+    YtDlpProcessError,
+    type YtDlpProcessClient,
+    type YtDlpProcessOutcome,
+    type YtDlpStreamHandle
+} from '../src/audio/YtDlpProcessManager.js';
+import type { BeanAudioResource, TrackMetadata } from '../src/audio/types.js';
 
 const track: TrackMetadata = {
     kind: 'track',

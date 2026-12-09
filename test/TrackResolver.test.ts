@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TrackResolver, TrackResolverError } from '../src/audio/TrackResolver.js';
-import { YtDlpProcessError } from '../src/audio/YtDlpProcessManager.js';
-import type { YtDlpProcessClient, YtDlpMetadata } from '../src/audio/types.js';
+import { TrackResolver, TrackResolverError, type YtDlpMetadata } from '../src/audio/TrackResolver.js';
+import { YtDlpProcessError, type YtDlpProcessClient } from '../src/audio/YtDlpProcessManager.js';
+import type { TrackMetadata } from '../src/audio/types.js';
 
 const metadata = (overrides: Partial<YtDlpMetadata> = {}): YtDlpMetadata => ({
     title: 'A Song',
