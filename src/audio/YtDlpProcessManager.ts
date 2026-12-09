@@ -6,6 +6,19 @@ import type { Readable } from 'node:stream';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+const CHILD_ENV_KEYS = [
+    'PATH', 'SYSTEMROOT', 'WINDIR', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR',
+    'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SSL_CERT_FILE', 'SSL_CERT_DIR'
+] as const;
+
+function extractorEnvironment(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = {};
+    for (const key of CHILD_ENV_KEYS) {
+        const value = process.env[key];
+        if (value !== undefined) env[key] = value;
+    }
+    return env;
+}
 
 export type YtDlpProcessErrorCode =
     | 'SPAWN_FAILURE'
@@ -263,7 +276,7 @@ export class YtDlpProcessManager implements YtDlpProcessClient {
             child = spawn(
                 this.command,
                 [...this.commandArgs, ...args],
-                { windowsHide: true }
+                { windowsHide: true, env: extractorEnvironment() }
             );
         } catch (error) {
             this.activeProcesses--;

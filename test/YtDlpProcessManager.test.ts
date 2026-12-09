@@ -147,7 +147,7 @@ describe('YtDlpProcessManager', () => {
         expect(spawnMock).toHaveBeenCalledWith(
             'custom-yt-dlp',
             ['--cookies', 'cookies.txt', '--dump-json', '--', 'song'],
-            { windowsHide: true }
+            expect.objectContaining({ windowsHide: true, env: expect.any(Object) })
         );
     });
 
