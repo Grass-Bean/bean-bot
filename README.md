@@ -34,6 +34,8 @@ FLARESOLVERR_URL=http://127.0.0.1:8191/v1
 
 Set `GUILD_ONLY=false` for global commands; in that mode `GUILD_ID` is optional. `npm start` runs the compiled bot; `npm run dev` runs the TypeScript watcher and restarts on source changes. Both register slash commands with Discord and connect using the supplied token. For `/lewd` locally, start FlareSolverr with `docker compose up -d flaresolverr`; Compose exposes its port only on `127.0.0.1:8191`. The bot container overrides the local URL with its internal `http://flaresolverr:8191/v1` service address. Without FlareSolverr, other commands work but `/lewd` returns its fallback. `LEWD_COMMAND_PLACEHOLDER` optionally customizes that fallback.
 
+The worker requests only the Guilds and GuildVoiceStates Gateway intents. It does not require the privileged Message Content intent. Before release, verify an authorized staging application without that entitlement reaches Ready and supports slash commands and voice playback.
+
 ## Updating slash commands
 
 Rebuild and restart the bot to deploy an updated command list. For a local install, run `npm ci`, `npm run build`, then `npm start`. Set `GUILD_ONLY` to exactly `true` or `false`. When `true`, also set `GUILD_ID` to the intended numeric Discord guild ID; commands are registered there and interactions from all other guilds and DMs are rejected. When `false`, commands are registered globally and `GUILD_ID` is optional. Startup replaces commands in the selected scope only.

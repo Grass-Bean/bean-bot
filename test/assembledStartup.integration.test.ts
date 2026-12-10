@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GatewayIntentBits } from 'discord.js';
 
 const fake = vi.hoisted(() => ({ clients: [] as any[], put: vi.fn().mockResolvedValue([]), login: vi.fn() }));
 vi.mock('discord.js', async importOriginal => {
@@ -8,7 +9,7 @@ vi.mock('discord.js', async importOriginal => {
         commands = new Map();
         commandScope: unknown;
         user = { tag: 'Test#0001', id: '123' };
-        constructor() { super(); fake.clients.push(this); }
+        constructor(public options: { intents: number[] }) { super(); fake.clients.push(this); }
         async login(token: string) {
             fake.login(token, this.listenerCount(actual.Events.InteractionCreate), this.listenerCount(actual.Events.ClientReady));
             this.emit(actual.Events.ClientReady, this);
@@ -41,6 +42,7 @@ describe('assembled worker startup', () => {
         await vi.waitFor(() => expect(fake.login).toHaveBeenCalledOnce());
         expect(fake.login).toHaveBeenCalledWith('synthetic-token', 1, expect.any(Number));
         const client = fake.clients[0];
+        expect(client.options.intents).toEqual([GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates]);
         const [route, payload] = fake.put.mock.calls[0];
         expect(route).toBe('/applications/123/commands');
         expect(payload.body.map((command: { name: string }) => command.name).sort()).toEqual([...client.commands.keys()].sort());
