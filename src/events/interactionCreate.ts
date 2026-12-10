@@ -2,6 +2,7 @@ import { Events, MessageFlags, Interaction, CacheType } from 'discord.js';
 import { rateLimiter } from '../utility/ratelimit.js';
 import { logger, runWithLogContext, getCommandOutcome, setCommandOutcome } from '../utility/logger.js';
 import { reportError } from '../utility/errorHandler.js';
+import { sendCommandErrorResponse } from '../utility/discordTask.js';
 const log = logger.child({ component: 'commands' });
 
 export default {
@@ -28,6 +29,10 @@ export default {
                 if (!command) {
                     setCommandOutcome('failed', 'unknown_command');
                     log.error('command.missing', 'No registered command matched this interaction.');
+                    await sendCommandErrorResponse(() => interaction.reply({
+                        content: 'This command is no longer available. Please refresh your command list and try again.',
+                        flags: MessageFlags.Ephemeral
+                    }));
                     return;
                 }
                 if (command.cooldown) {

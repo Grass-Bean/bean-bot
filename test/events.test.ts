@@ -35,11 +35,23 @@ describe('Discord event handlers', () => {
         expect(value.reply).not.toHaveBeenCalled();
     });
 
-    it('logs and returns when no command is registered', async () => {
+    it('acknowledges an unknown command once', async () => {
         vi.spyOn(console, 'log').mockImplementation(() => undefined);
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-        await interactionEvent.execute(interaction());
+        const value = interaction();
+        await interactionEvent.execute(value);
         expect(JSON.parse(error.mock.calls[0][0])).toMatchObject({ event: 'command.missing', command: 'play' });
+        expect(value.reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            content: expect.stringContaining('no longer available'), flags: MessageFlags.Ephemeral
+        }));
+    });
+
+    it('does not attempt a second reply when acknowledging an unknown command fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const value = interaction({ reply: vi.fn().mockRejectedValue(new Error('Discord unavailable')) });
+        await interactionEvent.execute(value);
+        expect(value.reply).toHaveBeenCalledOnce();
+        expect(value.followUp).not.toHaveBeenCalled();
     });
 
     it('limits overlapping invocations per user and command until the original cooldown expires', async () => {

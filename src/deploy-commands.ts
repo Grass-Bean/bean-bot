@@ -43,6 +43,7 @@ export async function deployCommands(
 
         logger.info('commands.deploy_completed', 'Application commands refreshed.', { ...context, elapsedMs: Math.round(performance.now() - started) });
     } catch (error) {
-        reportError(logger, 'commands.deploy_failed', 'Application command deployment failed; startup will continue.', error, { ...context, elapsedMs: Math.round(performance.now() - started) });
+        reportError(logger, 'commands.deploy_failed', 'Application command deployment failed; startup cannot continue.', error, { ...context, elapsedMs: Math.round(performance.now() - started) });
+        throw error;
     }
 }

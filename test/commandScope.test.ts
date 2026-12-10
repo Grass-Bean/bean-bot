@@ -8,6 +8,7 @@ vi.mock('discord.js', async importOriginal => {
 });
 import { deployCommands } from '../src/deploy-commands.js';
 import lewdCommand from '../src/commands/nsfw/lewd.js';
+import { SlashCommandBuilder } from 'discord.js';
 
 describe('command scope', () => {
     afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
@@ -45,5 +46,24 @@ describe('command scope', () => {
         expect(put.mock.calls[0][1].body[0]).toMatchObject({ contexts: [0], nsfw: true });
         expect(put.mock.calls[1][1].body[0]).not.toHaveProperty('contexts');
         expect(put.mock.calls[1][1].body[0]).toMatchObject({ nsfw: true });
+    });
+
+    it('propagates registration failure and restores the prior command contract on rollback', async () => {
+        vi.stubEnv('CLIENT_ID', '123');
+        vi.stubEnv('DISCORD_TOKEN', 'test-token');
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const command = (name: string) => ({ data: new SlashCommandBuilder().setName(name).setDescription(name), execute: async () => {} });
+        const previous = [command('previous')];
+        const next = [command('next')];
+        const failure = new Error('Discord unavailable');
+        await deployCommands({ mode: 'global' }, previous);
+        put.mockRejectedValueOnce(failure);
+        await expect(deployCommands({ mode: 'global' }, next)).rejects.toBe(failure);
+        await deployCommands({ mode: 'global' }, previous);
+        expect(put.mock.calls.map(([route, payload]) => [route, payload.body.map((item: { name: string }) => item.name)])).toEqual([
+            ['/applications/123/commands', ['previous']],
+            ['/applications/123/commands', ['next']],
+            ['/applications/123/commands', ['previous']]
+        ]);
     });
 });
