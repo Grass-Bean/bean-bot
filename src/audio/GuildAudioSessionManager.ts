@@ -20,6 +20,7 @@ import { createNowPlayingEmbed } from './audioPresentation.js';
 import { trackResolver } from './TrackResolver.js';
 import { AutoplaySelector } from './AutoplaySelector.js';
 import { VoiceRecoveryPolicy } from './VoiceRecoveryPolicy.js';
+import { VoiceNetworkingAdapter } from './VoiceNetworkingAdapter.js';
 import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
 
 const VOICE_CLOSE_CODE_DESCRIPTIONS: Readonly<Record<number, string>> = {
@@ -122,7 +123,7 @@ export class GuildAudioSessionManager {
     private readonly startedResources = new WeakSet<BeanAudioResource>();
     private readonly endedResources = new WeakSet<BeanAudioResource>();
     private readonly endReasons = new WeakMap<BeanAudioResource, string>();
-    private readonly observedNetworkingInstances = new WeakSet<object>();
+    private readonly voiceNetworking = new VoiceNetworkingAdapter();
     private readonly replacedConnections = new WeakSet<VoiceConnection>();
     private readonly resources: AudioResourceManager;
     private readonly inactivityTimeoutMs: number;
@@ -265,7 +266,7 @@ export class GuildAudioSessionManager {
             log.debug('voice.state_changed', 'Voice state changed.', { ...this.sessionFields(session), oldState: oldState.status, state: newState.status });
 
             if (newState.status === VoiceConnectionStatus.Connecting) {
-                this.observeNetworkingClose(session, newState.networking);
+                this.observeNetworkingClose(session, newState);
             }
 
             if (newState.status === VoiceConnectionStatus.Destroyed) {
@@ -317,7 +318,7 @@ export class GuildAudioSessionManager {
             initialConnectionState.status === VoiceConnectionStatus.Connecting ||
             initialConnectionState.status === VoiceConnectionStatus.Ready
         ) {
-            this.observeNetworkingClose(session, initialConnectionState.networking);
+            this.observeNetworkingClose(session, initialConnectionState);
         }
     }
 
@@ -559,14 +560,10 @@ export class GuildAudioSessionManager {
                     this.replaceVoiceConnection(session);
                 } else {
                     // Socket retries are sufficient while the session remains valid.
-                    session.connection.configureNetworking();
+                    this.voiceNetworking.reconnect(session.connection);
                 }
                 const connection = session.connection;
-                const state = session.connection.state;
-                if (!freshSession && state.status !== VoiceConnectionStatus.Connecting) {
-                    throw new Error('No voice server endpoint is available for recovery.');
-                }
-                const networking = state.status === VoiceConnectionStatus.Connecting ? state.networking : undefined;
+                const networking = this.voiceNetworking.connectingAttempt(connection);
                 const invalidation = new AbortController();
                 const interruptAttempt = (error: Error) => invalidation.abort(error);
                 recovery.interruptAttempt = interruptAttempt;
@@ -575,14 +572,11 @@ export class GuildAudioSessionManager {
                     await this.awaitReady(session, AbortSignal.any([attemptSignal, invalidation.signal]));
                     session.needsFreshVoiceSession = false;
                 } catch (error) {
-                    const currentState = session.connection.state;
                     if (
                         this.isRecoveryActive(session, recovery) &&
-                        session.connection === connection &&
-                        currentState.status === VoiceConnectionStatus.Connecting &&
-                        (freshSession || currentState.networking === networking)
+                        session.connection === connection
                     ) {
-                        currentState.networking.destroy();
+                        this.voiceNetworking.destroyConnectingAttempt(connection, networking, freshSession);
                     }
                     if (invalidation.signal.aborted) throw invalidation.signal.reason;
                     throw error;
@@ -648,21 +642,14 @@ export class GuildAudioSessionManager {
 
     private observeNetworkingClose(
         session: GuildAudioSession,
-        networking: object & {
-            prependOnceListener(event: 'close', listener: (code: number) => void): unknown;
-        }
+        state: VoiceConnection['state']
     ): void {
-        if (this.observedNetworkingInstances.has(networking)) return;
-        this.observedNetworkingInstances.add(networking);
         const connection = session.connection;
 
-        // Run before @discordjs/voice's close listener so terminal close codes do
-        // not trigger the library's generic rejoin path.
-        networking.prependOnceListener('close', (code) => {
+        this.voiceNetworking.observeClose(connection, state, (code) => {
             if (
                 this.sessions.get(session.guildId) !== session || session.closing ||
-                session.connection !== connection || this.replacedConnections.has(connection) ||
-                !('networking' in connection.state) || connection.state.networking !== networking
+                session.connection !== connection || this.replacedConnections.has(connection)
             ) return;
 
             const description = VOICE_CLOSE_CODE_DESCRIPTIONS[code] ?? 'Unknown voice close code';

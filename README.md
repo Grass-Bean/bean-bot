@@ -36,6 +36,8 @@ The worker tracks readiness after Discord connects and clears it on shard discon
 
 The quality workflow runs a clean install, build, coverage thresholds, an assembled startup and registration test with a mocked Discord boundary, and a release-image build. The image checks its FFmpeg decoder and, with networking disabled, loads the packaged commands, encodes fallback audio, and verifies that missing credentials cause a nonzero startup exit. These checks do not replace a live Discord or media-provider staging test.
 
+Voice recovery relies on networking behavior in `@discordjs/voice`. Keep its lockfile version under review and run the real-library adapter contract tests when upgrading it; the tests stub the voice transport and cover retries, stale networking instances, and external disconnects.
+
 ## Logging
 
 Logs go to the existing console output and are available through `docker compose logs -f bean-bot`. No log files or external collector are required.
