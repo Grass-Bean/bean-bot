@@ -624,6 +624,8 @@ describe('GuildAudioSessionManager', () => {
         await flushTransitions();
 
         manager.enqueue('guild-a', manual, null);
+        await flushTransitions();
+        expect(player.play).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: manual }));
         finishLookup([related]);
         await flushTransitions();
         expect(player.play).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: manual }));

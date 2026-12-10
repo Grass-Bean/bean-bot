@@ -13,6 +13,27 @@ const track = (id: string, autoplay = false): TrackMetadata => ({
 });
 
 describe('AutoplayCoordinator', () => {
+    it('stops waiting on cancellation while keeping a useful prefetch alive', async () => {
+        let finish!: (tracks: readonly TrackMetadata[]) => void;
+        const candidate = track('candidate', true);
+        const resolver = { resolveAutoplayCandidates: vi.fn(() => new Promise<readonly TrackMetadata[]>(resolve => { finish = resolve; })) };
+        const coordinator = new AutoplayCoordinator({ resolver });
+        const state = coordinator.createState();
+        coordinator.recordStartedTrack('guild-a', state, track('seed'));
+        coordinator.enable('guild-a', state);
+        const lookupSignal = state.candidateLookup!.controller.signal;
+        const selection = coordinator.selectNext('guild-a', state, () => true);
+
+        coordinator.cancelSelection(state);
+        await expect(selection).resolves.toBeUndefined();
+        expect(lookupSignal.aborted).toBe(false);
+        expect(state.candidateLookup).toBeDefined();
+
+        finish([candidate]);
+        await expect(coordinator.selectNext('guild-a', state, () => true)).resolves.toBe(candidate);
+        expect(resolver.resolveAutoplayCandidates).toHaveBeenCalledOnce();
+    });
+
     it('does not look up autoplay until a YouTube track has played', async () => {
         const resolver = { resolveAutoplayCandidates: vi.fn().mockResolvedValue([]) };
         const coordinator = new AutoplayCoordinator({ resolver });
