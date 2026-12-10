@@ -50,6 +50,8 @@ For `/flip`, `GOON_COIN_HEADS` and `GOON_COIN_TAILS` are optional numeric Discor
 
 The scraper admits at most two concurrent requests, rejects additional requests as busy, limits decompressed responses to 2 MiB and aborts requests after 15 seconds. FlareSolverr receives a 13-second upstream timeout. The bot cannot guarantee cleanup inside a separate FlareSolverr process if that service ignores cancellation or its own timeout; monitor and supervise the service separately.
 
+The lockfile overrides Cheerio's transitive `css-what` dependency to 8.1.0 to address selector parser advisories. This is outside its parent packages' declared major-version range; run the scraper tests and minimum-Node compatibility checks when updating Cheerio or removing the override.
+
 ## Media capacity
 
 The container uses Debian's FFmpeg package pinned to `7:7.1.6-0+deb13u1`; its build checks which executable prism-media selects and decodes a local fixture. Review and update this pin when Debian publishes security fixes. Local installations must supply a maintained `ffmpeg` on PATH. Do not install `ffmpeg-static` alongside the bot: prism-media prefers it over the system executable.
