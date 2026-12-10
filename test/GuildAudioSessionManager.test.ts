@@ -1016,6 +1016,20 @@ describe('GuildAudioSessionManager', () => {
         expect(resources.release).not.toHaveBeenCalledWith(resource);
     });
 
+    it('keeps a long emoji title playing and renders its start notification', async () => {
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        const item = { ...makeTrack('long-title'), title: '🎵'.repeat(200) };
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', item, channel);
+        await flushTransitions();
+        const resource = resources.createTrackResource.mock.results[0]!.value;
+        expect(manager.getSnapshot('guild-a').current?.id).toBe('long-title');
+        expect(resources.release).not.toHaveBeenCalledWith(resource);
+        const embed = channel.send.mock.calls[0][0].embeds[0].toJSON();
+        expect(embed.title.length).toBeLessThanOrEqual(256);
+        expect(embed.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+    });
+
     it('logs actual playback once and a failed end without repeating a source error', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);

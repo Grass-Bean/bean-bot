@@ -93,7 +93,8 @@ describe('TrackResolver', () => {
         const result = await new TrackResolver({}, processes)
             .resolve('https://youtu.be/abc', 'user-b');
 
-        expect(Array.from(result.title)).toHaveLength(200);
+        expect(result.title.length).toBeLessThanOrEqual(200);
+        expect(result.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
         expect(result.title.endsWith('…')).toBe(true);
         expect(result.duration).toBeUndefined();
         expect(result.thumbnail).toBeUndefined();

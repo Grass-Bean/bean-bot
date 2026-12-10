@@ -31,20 +31,30 @@ export default {
         const pendingTracks = [...snapshot.pending];
 
         const maxItemsPerPage = 10;
-        const maxDescriptionLength = currentTrack ? 3_100 : 3_700;
+        const currentSection = currentTrack ? (() => {
+            const duration = formatDuration(currentTrack.duration);
+            const details = [duration ? `\`${duration}\`` : undefined, `Requested by <@${currentTrack.requestedBy}>`]
+                .filter(Boolean)
+                .join(' · ');
+            return `**▶ Now playing**\n${linkedTrackTitle(currentTrack, 2048)}\n${details}`;
+        })() : '';
+        const fixedDescription = `${currentSection ? `${currentSection}\n\n` : ''}**Up next**\n`;
+        const maxDescriptionLength = 4096 - fixedDescription.length;
         const lines = pendingTracks.map((item: TrackMetadata, index: number) => {
             const duration = formatDuration(item.duration);
             const metadata = [duration ? `\`${duration}\`` : undefined, `<@${item.requestedBy}>`]
                 .filter(Boolean)
                 .join(' · ');
-            return `\`${index + 1}\` ${linkedTrackTitle(item)}\n　 ${metadata}`;
+            const prefix = `\`${index + 1}\` `;
+            const suffix = `\n　 ${metadata}`;
+            return `${prefix}${linkedTrackTitle(item, maxDescriptionLength - prefix.length - suffix.length)}${suffix}`;
         });
         const pages: string[][] = [[]];
 
         for (const line of lines) {
             const currentPageLines = pages.at(-1)!;
             const projectedLength = currentPageLines.join('\n').length + (currentPageLines.length ? 1 : 0) + line.length;
-            if (currentPageLines.length >= maxItemsPerPage || projectedLength > maxDescriptionLength) {
+            if (currentPageLines.length > 0 && (currentPageLines.length >= maxItemsPerPage || projectedLength > maxDescriptionLength)) {
                 pages.push([line]);
             } else {
                 currentPageLines.push(line);
@@ -65,11 +75,7 @@ export default {
             } else {
                 const sections: string[] = [];
                 if (currentTrack) {
-                    const duration = formatDuration(currentTrack.duration);
-                    const details = [duration ? `\`${duration}\`` : undefined, `Requested by <@${currentTrack.requestedBy}>`]
-                        .filter(Boolean)
-                        .join(' · ');
-                    sections.push(`**▶ Now playing**\n${linkedTrackTitle(currentTrack)}\n${details}`);
+                    sections.push(currentSection);
                     if (currentTrack.thumbnail) embed.setThumbnail(currentTrack.thumbnail);
                 }
 

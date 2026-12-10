@@ -6,6 +6,7 @@ import {
     type YtDlpProcessClient
 } from './YtDlpProcessManager.js';
 import { getMediaKey, getYouTubeVideoId } from './mediaIdentity.js';
+import { truncateUtf16 } from '../utility/truncateUtf16.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_CONFIGURED_STDOUT_BYTES = 16 * 1024 * 1024;
@@ -134,9 +135,7 @@ const normalizeTrackTitle = (value: string): string | undefined => {
         .trim();
     if (!normalized) return undefined;
 
-    const characters = Array.from(normalized);
-    if (characters.length <= MAX_TRACK_TITLE_CHARACTERS) return normalized;
-    return `${characters.slice(0, MAX_TRACK_TITLE_CHARACTERS - 1).join('')}…`;
+    return truncateUtf16(normalized, MAX_TRACK_TITLE_CHARACTERS);
 };
 
 const asError = (value: unknown): Error => (
