@@ -8,11 +8,18 @@ import { WorkerLifecycle } from '../src/workerLifecycle.js';
 const moduleUrl = pathToFileURL(path.resolve('src/workerLifecycle.ts')).href;
 const processManagerUrl = pathToFileURL(path.resolve('src/audio/YtDlpProcessManager.ts')).href;
 
-function runWorker(body: string): Promise<{ code: number | null; output: string }> {
+function runWorker(body: string, signalWhenReady = false): Promise<{ code: number | null; output: string }> {
     return new Promise((resolve, reject) => {
         const child = spawn(process.execPath, ['--experimental-transform-types', '--input-type=module', '-e', `import { WorkerLifecycle } from ${JSON.stringify(moduleUrl)};\n${body}`], { stdio: ['ignore', 'pipe', 'pipe'] });
         let output = '';
-        child.stdout.on('data', chunk => { output += chunk; });
+        let signalled = false;
+        child.stdout.on('data', chunk => {
+            output += chunk;
+            if (signalWhenReady && !signalled && output.includes('worker ready for SIGTERM')) {
+                signalled = true;
+                child.kill('SIGTERM');
+            }
+        });
         child.stderr.on('data', chunk => { output += chunk; });
         child.once('error', reject);
         const timeout = setTimeout(() => { child.kill(); reject(new Error('worker did not exit')); }, 3000);
@@ -54,7 +61,7 @@ describe('worker lifecycle', () => {
         expect(result.output).toContain('sessions and media closed');
     });
 
-    it('waits for a real media child to close during shutdown', async () => {
+    it('waits for a real media child to close on termination', async () => {
         const result = await runWorker(`
             const { YtDlpProcessManager } = await import(${JSON.stringify(processManagerUrl)});
             const processes = new YtDlpProcessManager({ command: process.execPath });
@@ -67,9 +74,10 @@ describe('worker lifecycle', () => {
                     console.log('media child closed');
                 });
                 process.on('SIGTERM', () => void lifecycle.shutdown());
-                process.emit('SIGTERM');
+                if (process.platform === 'win32') process.emit('SIGTERM');
+                else console.log('worker ready for SIGTERM');
             });
-        `);
+        `, process.platform !== 'win32');
         expect(result.code).toBe(0);
         expect(result.output).toContain('media child closed');
     });
