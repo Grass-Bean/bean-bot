@@ -30,6 +30,10 @@ The bot runs at most 12 yt-dlp processes at once. Metadata lookups and speculati
 
 The worker tracks readiness after Discord connects and clears it on shard disconnect or shutdown. On SIGTERM or SIGINT it closes audio sessions, disconnects Discord, and stops media children; cleanup has an eight-second deadline. An uncaught exception, unhandled rejection, startup failure, or shutdown timeout exits nonzero. A supervisor should restart failed workers; the supplied Compose configuration does this. Readiness is internal and is not exposed as a network health endpoint.
 
+## Release checks
+
+The quality workflow runs a clean install, build, coverage thresholds, an assembled startup and registration test with a mocked Discord boundary, and a release-image build. The image checks its FFmpeg decoder and, with networking disabled, loads the packaged commands, encodes fallback audio, and verifies that missing credentials cause a nonzero startup exit. These checks do not replace a live Discord or media-provider staging test.
+
 ## Logging
 
 Logs go to the existing console output and are available through `docker compose logs -f bean-bot`. No log files or external collector are required.

@@ -10,3 +10,4 @@ src/**
 !scripts/
 scripts/**
 !scripts/check-ffmpeg.cjs
+!scripts/release-smoke.mjs

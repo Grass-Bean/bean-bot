@@ -16,6 +16,7 @@ RUN npm ci
 COPY tsconfig.json ./
 COPY ./src ./src
 COPY ./scripts/check-ffmpeg.cjs ./scripts/check-ffmpeg.cjs
+COPY ./scripts/release-smoke.mjs ./scripts/release-smoke.mjs
 
 RUN npm run build && node scripts/check-ffmpeg.cjs
 
