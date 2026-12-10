@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,8 +33,7 @@ import { VoiceRecoveryPolicy } from '../src/audio/VoiceRecoveryPolicy.js';
 import { trackResolver } from '../src/audio/TrackResolver.js';
 import connectCommand from '../src/commands/audio/connect.js';
 import playCommand from '../src/commands/audio/play.js';
-import type { AudioResourceManager } from '../src/audio/AudioResourceManager.js';
-import { reportResourceFailure } from '../src/audio/AudioResourceManager.js';
+import { AudioResourceManager, reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
 import { RateLimit } from '../src/utility/ratelimit.js';
 import type { AutoplayTrackResolver } from '../src/audio/AutoplayCoordinator.js';
@@ -213,6 +212,27 @@ describe('GuildAudioSessionManager', () => {
         expect(resources.release).toHaveBeenCalledWith(current);
         expect(connection.destroy).toHaveBeenCalledOnce();
         await expect(manager.connect('guild-b', 'voice-b', {} as any)).rejects.toThrow('shutting down');
+    });
+
+    it('encodes and releases fallback audio after the queue is exhausted', async () => {
+        const realResources = new AudioResourceManager();
+        vi.spyOn(realResources, 'createTrackResource').mockImplementation(track => makeResource(track));
+        manager = createManager({ resources: realResources });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        const fallback = player.play.mock.calls.at(-1)?.[0] as BeanAudioResource;
+        expect(fallback.metadata.kind).toBe('elevator');
+        await once(fallback.playStream, 'readable');
+        const packet = fallback.playStream.read();
+        expect(Buffer.isBuffer(packet) && packet.length > 0).toBe(true);
+
+        manager.disconnect('guild-a');
+        expect(realResources.isReleased(fallback)).toBe(true);
+        expect(fallback.playStream.destroyed).toBe(true);
     });
 
     it('waits for a connecting session and destroys it when readiness fails', async () => {
