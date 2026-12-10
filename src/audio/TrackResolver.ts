@@ -119,7 +119,7 @@ const normalizeMediaUrl = (value: string): string | undefined => {
     if (!normalized || normalized.length > MAX_TRACK_URL_CHARACTERS) return undefined;
 
     const url = new URL(normalized);
-    if (url.username || url.password || !isAllowedMediaHost(url.hostname)) return undefined;
+    if (url.username || url.password || url.port || !isAllowedMediaHost(url.hostname)) return undefined;
     return normalized;
 };
 
@@ -357,6 +357,13 @@ export class TrackResolver {
         if (!isAllowedMediaHost(url.hostname)) {
             throw new TrackResolverError(
                 'Only YouTube and Instagram URLs are supported.',
+                'UNSUPPORTED_URL'
+            );
+        }
+
+        if (url.username || url.password || url.port) {
+            throw new TrackResolverError(
+                'Media URLs cannot include credentials or nonstandard ports.',
                 'UNSUPPORTED_URL'
             );
         }
