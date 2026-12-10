@@ -70,6 +70,10 @@ Voice recovery relies on networking behavior in `@discordjs/voice`. Keep its loc
 
 Logs go to the existing console output and are available through `docker compose logs -f bean-bot`. No log files or external collector are required.
 
+Logs can contain Discord user, guild, channel and interaction IDs, track IDs and titles, timestamps, and sanitized error details. Treat them as operational data: access should be limited to the host administrators and explicitly authorized bot operators who need it. Restrict Docker daemon/socket and host log-file access accordingly; anyone with Docker control can read container logs. Do not share logs publicly without removing identifiers and reviewing their contents.
+
+The supplied Compose configuration uses Docker's `json-file` driver and rotates at 10 MB, retaining at most three files per container for both the bot and FlareSolverr. This is approximately 30 MB per container; individual records can exceed the rotation threshold. Older entries are discarded as files rotate; this is a size limit, not a time limit, so low-volume logs can remain indefinitely. Container recreation removes the old container's local logs. If a fixed maximum age is required, configure and verify it in the host's log collection and deletion policy. External collectors, backups, other deployment methods, and existing containers have their own retention and access controls; recreate containers to apply these settings and verify them with `docker inspect`.
+
 Set these optional values in `.env`, then recreate the container to apply them:
 
 ```dotenv
