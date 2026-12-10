@@ -10,6 +10,15 @@ export async function sendCommandErrorResponse(operation: () => Promise<unknown>
     }
 }
 
+/** Delivery failures must not change the outcome of an already completed operation. */
+export async function sendCommandResponse(command: string, committed: boolean, operation: () => Promise<unknown>): Promise<void> {
+    try {
+        await operation();
+    } catch (error) {
+        reportError(logger, 'command.response_failed', 'Could not deliver the command response.', error, { component: 'commands', command, committed });
+    }
+}
+
 interface InteractionContext {
     id?: string;
     commandName?: string;

@@ -42,7 +42,7 @@ import queueCommand from '../src/commands/audio/queue.js';
 import autoplayCommand from '../src/commands/audio/autoplay.js';
 import { TrackResolverError } from '../src/audio/TrackResolver.js';
 import type { TrackMetadata } from '../src/audio/types.js';
-import { runWithLogContext, getLogContextFields } from '../src/utility/logger.js';
+import { runWithLogContext, getLogContextFields, getCommandOutcome } from '../src/utility/logger.js';
 
 const track = (id = 'track-a', title = 'Song *A*'): TrackMetadata => ({
     kind: 'track',
@@ -114,6 +114,20 @@ describe('audio commands', () => {
     });
 
     describe('/disconnect and /skip', () => {
+        it('does not report a successful disconnect as failed when its reply fails', async () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            sessionsMock.disconnect.mockReturnValue(true);
+            const value = createInteraction({ reply: vi.fn().mockRejectedValue(new Error('delivery failed')) });
+            await runWithLogContext({ command: 'disconnect' }, async () => {
+                await disconnectCommand.execute(value);
+                expect(getCommandOutcome().outcome).toBe('completed');
+            });
+            expect(sessionsMock.disconnect).toHaveBeenCalledOnce();
+            expect(value.reply).toHaveBeenCalledOnce();
+            expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+                expect.objectContaining({ event: 'command.response_failed', command: 'disconnect', committed: true })
+            ]);
+        });
         it('rejects disconnects outside a guild', async () => {
             const interaction = createInteraction({ guild: null, member: null });
             await disconnectCommand.execute(interaction);
@@ -172,6 +186,31 @@ describe('audio commands', () => {
     });
 
     describe('/play', () => {
+        it('does not report an accepted track as failed when its reply fails', async () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            const value = createInteraction({ editReply: vi.fn().mockRejectedValue(new Error('delivery failed')) });
+            await runWithLogContext({ command: 'play' }, async () => {
+                await playCommand.execute(value);
+                expect(getCommandOutcome().outcome).toBe('completed');
+            });
+            expect(sessionsMock.enqueue).toHaveBeenCalledOnce();
+            expect(value.editReply).toHaveBeenCalledOnce();
+            expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+                expect.objectContaining({ event: 'command.response_failed', command: 'play', committed: true })
+            ]);
+        });
+
+        it('retains an accepted track when response rendering throws synchronously', async () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            resolverMock.resolve.mockResolvedValue(track('long', 'x'.repeat(300)));
+            const value = createInteraction();
+            await playCommand.execute(value);
+            expect(sessionsMock.enqueue).toHaveBeenCalledOnce();
+            expect(value.editReply).not.toHaveBeenCalled();
+            expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+                expect.objectContaining({ event: 'command.response_failed', command: 'play', committed: true })
+            ]);
+        });
         it('stops when voice validation fails', async () => {
             controllerMock.requireVoiceChannel.mockResolvedValue(undefined);
             const interaction = createInteraction();

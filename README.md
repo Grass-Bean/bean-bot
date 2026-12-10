@@ -103,7 +103,7 @@ Useful events:
 | `audio.watchdog_stopped` | Startup timeout, stalled playback, or excessive playback duration |
 | `voice.recovery_*`, `voice.websocket_closed`, `voice.cooldown_started` | Recovery progress/results, close codes, and temporary voice cooldowns |
 | `audio.session_closed` | Session cleared, with the closure reason |
-| `command.error_response_failed`, `pagination.*`, `audio.notification_failed` | Failure delivering or cleaning up Discord messages |
+| `command.response_failed`, `command.error_response_failed`, `pagination.*`, `audio.notification_failed` | Failure delivering or cleaning up Discord messages; `committed` distinguishes an accepted playback operation from a rejected one |
 | `process.unhandled_rejection`, `process.uncaught_exception` | Fatal global failure; the worker exits for supervisor restart |
 
 Use `LOG_LEVEL=debug` for command starts, buffering/state changes, autoplay cache/selection details, preloads, and cooldown housekeeping. Info includes normal commands, queue/playback activity, and lifecycle. Warnings describe recoverable disruptions; errors describe failed operations. An accepted `/play` command can finish successfully before playback later fails; correlate those records using the queued track ID.

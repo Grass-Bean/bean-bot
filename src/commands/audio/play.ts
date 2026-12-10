@@ -1,11 +1,13 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, TextChannel } from 'discord.js';
 import { audioInteractionController } from '../../audio/AudioInteractionController.js';
 import { guildAudioSessionManager } from '../../audio/GuildAudioSessionManager.js';
+import type { EnqueueResult } from '../../audio/GuildAudioSessionManager.js';
+import type { TrackMetadata } from '../../audio/types.js';
 import { TrackResolverError, trackResolver } from '../../audio/TrackResolver.js';
 import { createQueuedTrackEmbed } from '../../audio/audioPresentation.js';
 import { logger, addLogContextFields, registerSensitiveText, setCommandOutcome } from '../../utility/logger.js';
 import { reportError } from '../../utility/errorHandler.js';
-import { sendCommandErrorResponse } from '../../utility/discordTask.js';
+import { sendCommandErrorResponse, sendCommandResponse } from '../../utility/discordTask.js';
 
 const getResolverErrorMessage = (error: TrackResolverError): string => {
     switch (error.code) {
@@ -47,38 +49,26 @@ export default {
 
         if (guildAudioSessionManager.isQueueFull(guildId)) {
             setCommandOutcome('rejected', 'queue_full');
-            await interaction.editReply({
+            await sendCommandResponse('play', false, () => interaction.editReply({
                 content: '⚠️ **Queue is full**\nThere are already 50 tracks waiting.',
                 allowedMentions: { parse: [] }
-            });
+            }));
             return;
         }
 
+        let track: TrackMetadata;
+        let result: EnqueueResult;
         try {
-            const track = await trackResolver.resolve(query, interaction.user.id);
+            track = await trackResolver.resolve(query, interaction.user.id);
             addLogContextFields({ trackId: track.id });
             const conn = await audioInteractionController.connect(interaction, voiceChannelId);
             if (!conn) return;
 
-            const result = guildAudioSessionManager.enqueue(
+            result = guildAudioSessionManager.enqueue(
                 guildId,
                 track,
                 interaction.channel as TextChannel | null
             );
-            if (!result.accepted) {
-                setCommandOutcome('rejected', 'queue_full');
-                await interaction.editReply({
-                    content: '⚠️ **Queue is full**\nThere are already 50 tracks waiting.',
-                    allowedMentions: { parse: [] }
-                });
-                return;
-            }
-
-            await interaction.editReply({
-                embeds: [createQueuedTrackEmbed(track, result.startsImmediately, result.position)],
-                allowedMentions: { parse: [] }
-            });
-
         } catch (error) {
             const expected = error instanceof TrackResolverError && ['INVALID_INPUT', 'UNSUPPORTED_URL', 'CANCELLED', 'BUSY'].includes(error.code);
             setCommandOutcome(expected ? 'rejected' : 'failed', error instanceof TrackResolverError ? error.code : 'play_error');
@@ -91,6 +81,21 @@ export default {
                 content: `❌ **Couldn’t add that track**\n${detail}`,
                 allowedMentions: { parse: [] }
             }));
+            return;
         }
+
+        if (!result.accepted) {
+            setCommandOutcome('rejected', 'queue_full');
+            await sendCommandResponse('play', false, () => interaction.editReply({
+                content: '⚠️ **Queue is full**\nThere are already 50 tracks waiting.',
+                allowedMentions: { parse: [] }
+            }));
+            return;
+        }
+
+        await sendCommandResponse('play', true, () => interaction.editReply({
+            embeds: [createQueuedTrackEmbed(track, result.startsImmediately, result.position)],
+            allowedMentions: { parse: [] }
+        }));
     }
 }
