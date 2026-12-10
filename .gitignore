@@ -4,3 +4,4 @@ coverage/
 config.json
 .env
 *.mp3
+/code-review-report/
