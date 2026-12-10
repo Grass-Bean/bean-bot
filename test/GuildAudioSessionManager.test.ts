@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,11 +33,11 @@ import { VoiceRecoveryPolicy } from '../src/audio/VoiceRecoveryPolicy.js';
 import { trackResolver } from '../src/audio/TrackResolver.js';
 import connectCommand from '../src/commands/audio/connect.js';
 import playCommand from '../src/commands/audio/play.js';
-import type { AudioResourceManager } from '../src/audio/AudioResourceManager.js';
-import { reportResourceFailure } from '../src/audio/AudioResourceManager.js';
+import { AudioResourceManager, reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
 import { RateLimit } from '../src/utility/ratelimit.js';
 import type { AutoplayTrackResolver } from '../src/audio/AutoplayCoordinator.js';
+import { AutoplayCoordinator } from '../src/audio/AutoplayCoordinator.js';
 import type { AudioMetadata, BeanAudioResource, TrackMetadata } from '../src/audio/types.js';
 
 type FakeConnection = EventEmitter & {
@@ -87,7 +87,9 @@ const createPlayer = (): FakePlayer => {
     const player = new EventEmitter() as FakePlayer;
     player.state = { status: AudioPlayerStatus.Idle };
     player.play = vi.fn((resource: BeanAudioResource) => {
+        const previous = player.state;
         player.state = { status: AudioPlayerStatus.Playing };
+        player.emit('stateChange', previous, { status: AudioPlayerStatus.Playing, resource });
         return resource;
     });
     player.stop = vi.fn().mockReturnValue(true);
@@ -199,6 +201,38 @@ describe('GuildAudioSessionManager', () => {
         await vi.runAllTimersAsync();
         await flushTransitions();
         expect(resources.createElevatorResource).not.toHaveBeenCalled();
+    });
+
+    it('shuts down sessions and refuses new connections', async () => {
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+        const current = resources.createTrackResource.mock.results[0]!.value;
+        manager.shutdown();
+        expect(resources.release).toHaveBeenCalledWith(current);
+        expect(connection.destroy).toHaveBeenCalledOnce();
+        await expect(manager.connect('guild-b', 'voice-b', {} as any)).rejects.toThrow('shutting down');
+    });
+
+    it('encodes and releases fallback audio after the queue is exhausted', async () => {
+        const realResources = new AudioResourceManager();
+        vi.spyOn(realResources, 'createTrackResource').mockImplementation(track => makeResource(track));
+        manager = createManager({ resources: realResources });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        const fallback = player.play.mock.calls.at(-1)?.[0] as BeanAudioResource;
+        expect(fallback.metadata.kind).toBe('elevator');
+        await once(fallback.playStream, 'readable');
+        const packet = fallback.playStream.read();
+        expect(Buffer.isBuffer(packet) && packet.length > 0).toBe(true);
+
+        manager.disconnect('guild-a');
+        expect(realResources.isReleased(fallback)).toBe(true);
+        expect(fallback.playStream.destroyed).toBe(true);
     });
 
     it('waits for a connecting session and destroys it when readiness fails', async () => {
@@ -613,6 +647,8 @@ describe('GuildAudioSessionManager', () => {
         await flushTransitions();
 
         manager.enqueue('guild-a', manual, null);
+        await flushTransitions();
+        expect(player.play).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: manual }));
         finishLookup([related]);
         await flushTransitions();
         expect(player.play).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: manual }));
@@ -943,9 +979,81 @@ describe('GuildAudioSessionManager', () => {
         }));
     });
 
+    it.each(['failed', 'skipped'])('does not add a %s buffering track to playback history', async reason => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const resolver = { resolveAutoplayCandidates: vi.fn().mockResolvedValue([]) };
+        const coordinator = new AutoplayCoordinator({ resolver });
+        const recorded = vi.spyOn(coordinator, 'recordStartedTrack');
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        manager = createManager({ autoplayCoordinator: coordinator });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('seed'), channel);
+        await flushTransitions();
+        player.play.mockImplementationOnce(() => { player.state = { status: AudioPlayerStatus.Buffering }; });
+        manager.enqueue('guild-a', makeTrack('buffered'), channel);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        const buffered = resources.createTrackResource.mock.results.find(result => result.value.metadata.id === 'buffered')!.value;
+        manager.setAutoplay('guild-a', true);
+        await flushTransitions();
+        if (reason === 'failed') player.emit('error', Object.assign(new Error('buffering failed'), { resource: buffered }));
+        else expect(manager.skip('guild-a')).toBe(true);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+
+        expect(recorded.mock.calls.map(call => call[2].id)).toEqual(['seed']);
+        expect(resolver.resolveAutoplayCandidates).toHaveBeenCalled();
+        expect(resolver.resolveAutoplayCandidates.mock.calls.every(call => call[0].id === 'seed')).toBe(true);
+        expect(channel.send.mock.calls.filter(([message]: any[]) => message.embeds)).toHaveLength(1);
+    });
+
+    it('records and announces a resource only on its first Playing event', async () => {
+        const coordinator = new AutoplayCoordinator();
+        const recorded = vi.spyOn(coordinator, 'recordStartedTrack');
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        manager = createManager({ autoplayCoordinator: coordinator });
+        player.play.mockImplementationOnce(() => { player.state = { status: AudioPlayerStatus.Buffering }; });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), channel);
+        await flushTransitions();
+        const resource = resources.createTrackResource.mock.results[0]!.value;
+        expect(recorded).not.toHaveBeenCalled();
+        expect(channel.send).not.toHaveBeenCalled();
+        player.emit('stateChange', { status: AudioPlayerStatus.Buffering }, { status: AudioPlayerStatus.Playing, resource });
+        player.emit('stateChange', { status: AudioPlayerStatus.Paused }, { status: AudioPlayerStatus.Playing, resource });
+        expect(recorded).toHaveBeenCalledOnce();
+        expect(channel.send.mock.calls.filter(([message]: any[]) => message.embeds)).toHaveLength(1);
+    });
+
+    it('keeps playback active if creating or sending the start notification fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const channel = { send: vi.fn(() => { throw new Error('notification failed'); }) } as any;
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), channel);
+        await flushTransitions();
+        const resource = resources.createTrackResource.mock.results[0]!.value;
+        expect(manager.getSnapshot('guild-a').current?.id).toBe('one');
+        expect(resources.release).not.toHaveBeenCalledWith(resource);
+    });
+
+    it('keeps a long emoji title playing and renders its start notification', async () => {
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        const item = { ...makeTrack('long-title'), title: '🎵'.repeat(200) };
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', item, channel);
+        await flushTransitions();
+        const resource = resources.createTrackResource.mock.results[0]!.value;
+        expect(manager.getSnapshot('guild-a').current?.id).toBe('long-title');
+        expect(resources.release).not.toHaveBeenCalledWith(resource);
+        const embed = channel.send.mock.calls[0][0].embeds[0].toJSON();
+        expect(embed.title.length).toBeLessThanOrEqual(256);
+        expect(embed.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+    });
+
     it('logs actual playback once and a failed end without repeating a source error', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        player.play.mockImplementationOnce(() => { player.state = { status: AudioPlayerStatus.Buffering }; });
         await runWithLogContext({ interactionId: 'old-command' }, () => manager.connect('guild-a', 'voice-a', {} as any));
         manager.enqueue('guild-a', makeTrack('one'), null);
         await flushTransitions();
@@ -1109,6 +1217,102 @@ describe('GuildAudioSessionManager', () => {
         connection.emit('stateChange', disconnected, ready);
         await flushTransitions();
         expect(manager.getSnapshot('guild-a').current?.id).toBe('two');
+    });
+
+    it('starts the fallback and inactivity timer when the last track ends during recovery', async () => {
+        vi.useFakeTimers();
+        manager = createManager({ inactivityTimeoutMs: 30 });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+        const disconnected = { status: VoiceConnectionStatus.Disconnected, reason: VoiceConnectionDisconnectReason.WebSocketClose, closeCode: 4015 };
+        connection.state = disconnected;
+        connection.emit('stateChange', {}, disconnected);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        expect(manager.getSnapshot('guild-a').current).toBeUndefined();
+        expect(resources.createElevatorResource).not.toHaveBeenCalled();
+
+        const ready = { status: VoiceConnectionStatus.Ready };
+        connection.state = ready;
+        connection.emit('stateChange', disconnected, ready);
+        await flushTransitions();
+        expect(manager.getSnapshot('guild-a').current?.kind).toBe('elevator');
+        await vi.advanceTimersByTimeAsync(30);
+        expect(manager.getActiveChannelId('guild-a')).toBeUndefined();
+        expect(connection.destroy).toHaveBeenCalledOnce();
+    });
+
+    it('resumes autoplay when the final track ends during recovery', async () => {
+        const related = { ...makeTrack('related'), autoplay: true };
+        manager = createManager({ autoplayResolver: { resolveAutoplayCandidates: vi.fn().mockResolvedValue([related]) } });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+        manager.setAutoplay('guild-a', true);
+        await flushTransitions();
+        const disconnected = { status: VoiceConnectionStatus.Disconnected, reason: VoiceConnectionDisconnectReason.WebSocketClose, closeCode: 4015 };
+        connection.state = disconnected;
+        connection.emit('stateChange', {}, disconnected);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        expect(manager.getSnapshot('guild-a').current).toBeUndefined();
+        const ready = { status: VoiceConnectionStatus.Ready };
+        connection.state = ready;
+        connection.emit('stateChange', disconnected, ready);
+        await flushTransitions();
+        expect(manager.getSnapshot('guild-a').current).toMatchObject({ id: 'related', autoplay: true });
+    });
+
+    it('does not submit autoplay or fallback if voice disconnects while selecting', async () => {
+        let finishLookup!: (tracks: TrackMetadata[]) => void;
+        manager = createManager({ autoplayResolver: { resolveAutoplayCandidates: vi.fn(() => new Promise(resolve => { finishLookup = resolve; })) } });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+        manager.setAutoplay('guild-a', true);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        const disconnected = { status: VoiceConnectionStatus.Disconnected, reason: VoiceConnectionDisconnectReason.WebSocketClose, closeCode: 4015 };
+        connection.state = disconnected;
+        connection.emit('stateChange', {}, disconnected);
+        finishLookup([{ ...makeTrack('related'), autoplay: true }]);
+        await flushTransitions();
+        expect(manager.getSnapshot('guild-a').current).toBeUndefined();
+        expect(resources.createElevatorResource).not.toHaveBeenCalled();
+        const ready = { status: VoiceConnectionStatus.Ready };
+        connection.state = ready;
+        connection.emit('stateChange', disconnected, ready);
+        await flushTransitions();
+        expect(manager.getSnapshot('guild-a').current?.id).toBe('related');
+    });
+
+    it('does not create fallback audio for a fresh idle session on Ready', async () => {
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        player.emit(AudioPlayerStatus.Idle);
+        const ready = { status: VoiceConnectionStatus.Ready };
+        connection.state = ready;
+        connection.emit('stateChange', {}, ready);
+        await flushTransitions();
+        expect(resources.createElevatorResource).not.toHaveBeenCalled();
+    });
+
+    it('does not resume a session intentionally closed during recovery', async () => {
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), null);
+        await flushTransitions();
+        const disconnected = { status: VoiceConnectionStatus.Disconnected, reason: VoiceConnectionDisconnectReason.WebSocketClose, closeCode: 4015 };
+        connection.state = disconnected;
+        connection.emit('stateChange', {}, disconnected);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        manager.disconnect('guild-a');
+        const ready = { status: VoiceConnectionStatus.Ready };
+        connection.state = ready;
+        connection.emit('stateChange', disconnected, ready);
+        await flushTransitions();
+        expect(resources.createElevatorResource).not.toHaveBeenCalled();
+        expect(manager.getActiveChannelId('guild-a')).toBeUndefined();
     });
 
     it('closes after failed external-disconnect recovery', async () => {

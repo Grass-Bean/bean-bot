@@ -1,5 +1,6 @@
 import { EmbedBuilder, escapeMarkdown } from 'discord.js';
 import type { TrackMetadata } from './types.js';
+import { truncateUtf16 } from '../utility/truncateUtf16.js';
 
 export const AUDIO_COLORS = {
     info: 0x5865f2,
@@ -26,9 +27,14 @@ export const safeTrackUrl = (url: string): string => (
     url.replace(/\\/g, '%5C').replace(/\(/g, '%28').replace(/\)/g, '%29')
 );
 
-export const linkedTrackTitle = (track: TrackMetadata): string => (
-    `[${escapeMarkdown(track.title)}](${safeTrackUrl(track.url)})`
-);
+export const linkedTrackTitle = (track: TrackMetadata, maxLength = Infinity): string => {
+    const title = escapeMarkdown(truncateUtf16(track.title, 200));
+    const linked = `[${title}](${safeTrackUrl(track.url)})`;
+    if (linked.length <= maxLength) return linked;
+    // Do not truncate URLs: a truncated link can lead to a different destination.
+    if (title.length <= maxLength) return title;
+    return escapeMarkdown(truncateUtf16(track.title, Math.max(0, Math.floor(maxLength / 2))));
+};
 
 const setTrackArtwork = (embed: EmbedBuilder, track: TrackMetadata): EmbedBuilder => {
     if (track.thumbnail) embed.setImage(track.thumbnail);
@@ -50,7 +56,7 @@ export const createQueuedTrackEmbed = (
     const embed = new EmbedBuilder()
         .setColor(AUDIO_COLORS.info)
         .setAuthor({ name: '＋ Added to queue' })
-        .setTitle(track.title)
+        .setTitle(truncateUtf16(track.title, 256))
         .setURL(track.url)
         .setDescription(`${details}Requested by <@${track.requestedBy}>`);
 
@@ -74,7 +80,7 @@ export const createNowPlayingEmbed = (
     const embed = new EmbedBuilder()
         .setColor(AUDIO_COLORS.success)
         .setAuthor({ name: '♫ Now playing' })
-        .setTitle(track.title)
+        .setTitle(truncateUtf16(track.title, 256))
         .setURL(track.url)
         .setDescription(details.join('  •  '))
         .setFooter({ text: waitingLabel });

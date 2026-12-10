@@ -20,6 +20,7 @@ import { createNowPlayingEmbed } from './audioPresentation.js';
 import { trackResolver } from './TrackResolver.js';
 import { AutoplaySelector } from './AutoplaySelector.js';
 import { VoiceRecoveryPolicy } from './VoiceRecoveryPolicy.js';
+import { VoiceNetworkingAdapter } from './VoiceNetworkingAdapter.js';
 import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js';
 
 const VOICE_CLOSE_CODE_DESCRIPTIONS: Readonly<Record<number, string>> = {
@@ -87,6 +88,7 @@ interface GuildAudioSession {
     autoplay: AutoplaySessionState;
     recovery?: VoiceRecovery;
     hasBeenReady: boolean;
+    advancePending: boolean;
     closing: boolean;
 }
 
@@ -117,10 +119,11 @@ export class VoiceConnectionRateLimitError extends Error {
 
 export class GuildAudioSessionManager {
     private readonly sessions = new Map<string, GuildAudioSession>();
+    private shuttingDown = false;
     private readonly startedResources = new WeakSet<BeanAudioResource>();
     private readonly endedResources = new WeakSet<BeanAudioResource>();
     private readonly endReasons = new WeakMap<BeanAudioResource, string>();
-    private readonly observedNetworkingInstances = new WeakSet<object>();
+    private readonly voiceNetworking = new VoiceNetworkingAdapter();
     private readonly replacedConnections = new WeakSet<VoiceConnection>();
     private readonly resources: AudioResourceManager;
     private readonly inactivityTimeoutMs: number;
@@ -160,6 +163,7 @@ export class GuildAudioSessionManager {
         channelId: string,
         adapterCreator: DiscordGatewayAdapterCreator
     ): Promise<VoiceConnection> {
+        if (this.shuttingDown) throw new Error('Audio service is shutting down.');
         const cooldownRemainingMs = this.rateLimiter.getTimeLeft(`voice:${guildId}`);
         if (cooldownRemainingMs !== undefined) {
             throw new VoiceConnectionRateLimitError(cooldownRemainingMs);
@@ -196,6 +200,7 @@ export class GuildAudioSessionManager {
             transition: Promise.resolve(),
             autoplay: this.autoplayCoordinator.createState(),
             hasBeenReady: false,
+            advancePending: false,
             closing: false
         };
 
@@ -206,6 +211,8 @@ export class GuildAudioSessionManager {
                 if (session.current !== endedResource) return;
                 if (endedResource) {
                     this.releaseCurrent(session);
+                } else if (!session.advancePending && session.queue.size() === 0) {
+                    return;
                 }
                 await this.startNext(session);
             });
@@ -259,7 +266,7 @@ export class GuildAudioSessionManager {
             log.debug('voice.state_changed', 'Voice state changed.', { ...this.sessionFields(session), oldState: oldState.status, state: newState.status });
 
             if (newState.status === VoiceConnectionStatus.Connecting) {
-                this.observeNetworkingClose(session, newState.networking);
+                this.observeNetworkingClose(session, newState);
             }
 
             if (newState.status === VoiceConnectionStatus.Destroyed) {
@@ -272,7 +279,7 @@ export class GuildAudioSessionManager {
                 if (session.recovery) log.info('voice.recovery_succeeded', 'Voice connection recovered.', { ...this.sessionFields(session), recoveryKind: session.recovery.kind });
                 session.hasBeenReady = true;
                 this.cancelRecovery(session);
-                if (!session.current && session.queue.size() > 0) {
+                if (!session.current && (session.advancePending || session.queue.size() > 0)) {
                     void this.schedule(session, () => this.startNext(session));
                 }
                 return;
@@ -311,7 +318,7 @@ export class GuildAudioSessionManager {
             initialConnectionState.status === VoiceConnectionStatus.Connecting ||
             initialConnectionState.status === VoiceConnectionStatus.Ready
         ) {
-            this.observeNetworkingClose(session, initialConnectionState.networking);
+            this.observeNetworkingClose(session, initialConnectionState);
         }
     }
 
@@ -417,6 +424,11 @@ export class GuildAudioSessionManager {
         const session = this.sessions.get(guildId);
         if (!session) return false;
         return this.closeSession(session, true, reason);
+    }
+
+    public shutdown(): void {
+        this.shuttingDown = true;
+        for (const session of [...this.sessions.values()]) this.closeSession(session, true, 'shutdown');
     }
 
     public getSnapshot(guildId: string): AudioQueueSnapshot {
@@ -548,14 +560,10 @@ export class GuildAudioSessionManager {
                     this.replaceVoiceConnection(session);
                 } else {
                     // Socket retries are sufficient while the session remains valid.
-                    session.connection.configureNetworking();
+                    this.voiceNetworking.reconnect(session.connection);
                 }
                 const connection = session.connection;
-                const state = session.connection.state;
-                if (!freshSession && state.status !== VoiceConnectionStatus.Connecting) {
-                    throw new Error('No voice server endpoint is available for recovery.');
-                }
-                const networking = state.status === VoiceConnectionStatus.Connecting ? state.networking : undefined;
+                const networking = this.voiceNetworking.connectingAttempt(connection);
                 const invalidation = new AbortController();
                 const interruptAttempt = (error: Error) => invalidation.abort(error);
                 recovery.interruptAttempt = interruptAttempt;
@@ -564,14 +572,11 @@ export class GuildAudioSessionManager {
                     await this.awaitReady(session, AbortSignal.any([attemptSignal, invalidation.signal]));
                     session.needsFreshVoiceSession = false;
                 } catch (error) {
-                    const currentState = session.connection.state;
                     if (
                         this.isRecoveryActive(session, recovery) &&
-                        session.connection === connection &&
-                        currentState.status === VoiceConnectionStatus.Connecting &&
-                        (freshSession || currentState.networking === networking)
+                        session.connection === connection
                     ) {
-                        currentState.networking.destroy();
+                        this.voiceNetworking.destroyConnectingAttempt(connection, networking, freshSession);
                     }
                     if (invalidation.signal.aborted) throw invalidation.signal.reason;
                     throw error;
@@ -637,21 +642,14 @@ export class GuildAudioSessionManager {
 
     private observeNetworkingClose(
         session: GuildAudioSession,
-        networking: object & {
-            prependOnceListener(event: 'close', listener: (code: number) => void): unknown;
-        }
+        state: VoiceConnection['state']
     ): void {
-        if (this.observedNetworkingInstances.has(networking)) return;
-        this.observedNetworkingInstances.add(networking);
         const connection = session.connection;
 
-        // Run before @discordjs/voice's close listener so terminal close codes do
-        // not trigger the library's generic rejoin path.
-        networking.prependOnceListener('close', (code) => {
+        this.voiceNetworking.observeClose(connection, state, (code) => {
             if (
                 this.sessions.get(session.guildId) !== session || session.closing ||
-                session.connection !== connection || this.replacedConnections.has(connection) ||
-                !('networking' in connection.state) || connection.state.networking !== networking
+                session.connection !== connection || this.replacedConnections.has(connection)
             ) return;
 
             const description = VOICE_CLOSE_CODE_DESCRIPTIONS[code] ?? 'Unknown voice close code';
@@ -700,6 +698,7 @@ export class GuildAudioSessionManager {
         if (session.closing) return false;
 
         session.closing = true;
+        session.advancePending = false;
         log.info('audio.session_closed', 'Audio session closed.', { ...this.sessionFields(session), reason });
         if (session.current) this.endReasons.set(session.current, reason);
         if (this.sessions.get(session.guildId) === session) {
@@ -723,20 +722,21 @@ export class GuildAudioSessionManager {
     }
 
     private async startNext(session: GuildAudioSession): Promise<void> {
-        if (
-            session.closing ||
-            session.current ||
-            session.connection.state.status !== VoiceConnectionStatus.Ready
-        ) return;
+        if (session.closing || session.current) return;
+        session.advancePending = true;
+        if (session.connection.state.status !== VoiceConnectionStatus.Ready) return;
         this.clearTrackWatchdog(session);
 
         while (!session.closing) {
+            if (session.current || session.connection.state.status !== VoiceConnectionStatus.Ready) return;
             const queuedTrack = session.queue.popFront();
             if (!queuedTrack) {
                 if (session.autoplay.enabled) {
                     if (await this.startAutoplay(session)) return;
+                    if (session.closing || session.current || session.connection.state.status !== VoiceConnectionStatus.Ready) return;
                     if (session.queue.size() > 0) continue;
                 }
+                session.advancePending = false;
                 this.startElevatorMusic(session);
                 return;
             }
@@ -747,6 +747,7 @@ export class GuildAudioSessionManager {
 
             try {
                 this.submitTrack(session, track, this.takePreload(session, track));
+                session.advancePending = false;
             } catch (error) {
                 reportError(log, 'audio.track_submit_failed', 'Failed to submit track to audio player.', error, { ...this.sessionFields(session), trackId: track.id, title: track.title });
                 this.notify(
@@ -772,11 +773,14 @@ export class GuildAudioSessionManager {
             const track = await this.autoplayCoordinator.selectNext(
                 session.guildId,
                 session.autoplay,
-                () => !session.closing && !session.current && session.queue.size() === 0
+                () => !session.closing && !session.current && session.queue.size() === 0 &&
+                    session.connection.state.status === VoiceConnectionStatus.Ready
             );
-            if (!track) return false;
+            if (!track || session.closing || session.current || session.queue.size() > 0 ||
+                session.connection.state.status !== VoiceConnectionStatus.Ready) return false;
 
             this.submitTrack(session, track);
+            session.advancePending = false;
             return true;
         } catch (error) {
             if (!session.closing) {
@@ -801,9 +805,7 @@ export class GuildAudioSessionManager {
             session.player.play(resource);
             // Keep the elevator inactivity deadline until a track is accepted by the player.
             this.clearInactivityTimer(session);
-            this.autoplayCoordinator.recordStartedTrack(session.guildId, session.autoplay, track);
             this.startTrackWatchdog(session, resource);
-            this.notify(session, { embeds: [createNowPlayingEmbed(track, session.queue.size())] });
         } catch (error) {
             if (session.current === resource) {
                 this.clearTrackWatchdog(session);
@@ -1033,9 +1035,19 @@ export class GuildAudioSessionManager {
     }
 
     private logPlaybackStarted(session: GuildAudioSession, resource: BeanAudioResource): void {
-        if (resource.metadata.kind !== 'track' || this.startedResources.has(resource)) return;
+        if (session.closing || session.current !== resource || resource.metadata.kind !== 'track' || this.startedResources.has(resource)) return;
         this.startedResources.add(resource);
         log.info('audio.track_started', 'Audio playback started.', { ...this.sessionFields(session), trackId: resource.metadata.id, title: resource.metadata.title, autoplay: resource.metadata.autoplay ?? false });
+        try {
+            this.autoplayCoordinator.recordStartedTrack(session.guildId, session.autoplay, resource.metadata);
+        } catch (error) {
+            reportError(log, 'autoplay.history_failed', 'Failed to record started playback.', error, this.sessionFields(session));
+        }
+        try {
+            this.notify(session, { embeds: [createNowPlayingEmbed(resource.metadata, session.queue.size())] });
+        } catch (error) {
+            reportError(log, 'audio.notification_failed', 'Failed to create or send audio notification.', error, this.sessionFields(session));
+        }
     }
 
 }

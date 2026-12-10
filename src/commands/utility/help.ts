@@ -63,13 +63,13 @@ export default {
                     .setCustomId('previous')
                     .setLabel('Previous')
                     .setStyle(ButtonStyle.Primary)
-                    .setDisabled(page === 0),
+                    .setDisabled(page <= 0),
                 
                 new ButtonBuilder()
                     .setCustomId('next')
                     .setLabel('Next')
                     .setStyle(ButtonStyle.Primary)
-                    .setDisabled(page === totalPages - 1 || totalPages === 0)
+                    .setDisabled(page >= totalPages - 1)
             );
         };
 
@@ -86,22 +86,39 @@ export default {
                 time: 60000
             });
 
-            collector.on('collect', (i: ButtonInteraction) => observeDiscordTask(interaction, 'pagination.update_failed', async () => {
+            let updates = Promise.resolve();
+            let ended = false;
+            const enqueue = (operation: () => Promise<void>) => {
+                updates = updates.then(operation);
+            };
+
+            collector.on('collect', (i: ButtonInteraction) => {
                 if (i.user.id !== interaction.user.id) {
-                    await i.reply({ content: 'These buttons are not for you!', flags: MessageFlags.Ephemeral });
+                    void observeDiscordTask(interaction, 'pagination.update_failed', () => i.reply({ content: 'These buttons are not for you!', flags: MessageFlags.Ephemeral }));
                     return;
                 }
 
-                currentPage = i.customId === 'next' ? currentPage + 1 : currentPage - 1;
-
-                await i.update({
-                    embeds: [createEmbed(currentPage)],
-                    components: [getButtons(currentPage)]
+                let acknowledged = false;
+                const acknowledgement = observeDiscordTask(interaction, 'pagination.update_failed', async () => {
+                    await i.deferUpdate();
+                    acknowledged = true;
                 });
-            }));
+                enqueue(async () => {
+                    await acknowledgement;
+                    if (!acknowledged || ended || (i.customId !== 'next' && i.customId !== 'previous')) return;
+                    const delta = i.customId === 'next' ? 1 : -1;
+                    const page = Math.max(0, Math.min(totalPages - 1, currentPage + delta));
+                    await observeDiscordTask(interaction, 'pagination.update_failed', async () => {
+                        await interaction.editReply({ embeds: [createEmbed(page)], components: [getButtons(page)] });
+                        currentPage = page;
+                    });
+                });
+            });
 
             collector.on('end', () => {
-                void observeDiscordTask(interaction, 'pagination.cleanup_failed', () => interaction.editReply({ components: [] }), true);
+                if (ended) return;
+                ended = true;
+                enqueue(() => observeDiscordTask(interaction, 'pagination.cleanup_failed', () => interaction.editReply({ components: [] }), true));
             });
         }
     }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { attachClientLogging, logUnhandledRejection, logUncaughtException } from '../src/utility/errorHandler.js';
 
 describe('runtime logging', () => {
-    it('logs global failures without exiting the process', () => {
+    it('logs global failures with sensitive information redacted', () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('unexpected exit'); });
         logUnhandledRejection(undefined);

@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!tsconfig.json
+# Re-exclude descendants before allowing only the files needed by the build.
+!src/
+src/**
+!src/**/*.ts
+!scripts/
+scripts/**
+!scripts/check-ffmpeg.cjs
+!scripts/check-extractor.mjs
+!scripts/release-smoke.mjs
+!scripts/queue-exhaustion-smoke.mjs
+!scripts/smoke-voice-adapter.mjs

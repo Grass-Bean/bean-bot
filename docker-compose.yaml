@@ -3,9 +3,23 @@ services:
     build: .
     container_name: bean-bot
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: &bounded-logs
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     env_file:
       - .env
+    environment:
+      FLARESOLVERR_URL: http://flaresolverr:8191/v1
   flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
+    image: ghcr.io/flaresolverr/flaresolverr:latest@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767
     container_name: flaresolverr-bean-bot
     restart: unless-stopped
+    logging: *bounded-logs
+    ports:
+      - '127.0.0.1:8191:8191'

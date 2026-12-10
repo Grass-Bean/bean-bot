@@ -6,6 +6,8 @@ import {
     type YtDlpProcessClient
 } from './YtDlpProcessManager.js';
 import { getMediaKey, getYouTubeVideoId } from './mediaIdentity.js';
+import { truncateUtf16 } from '../utility/truncateUtf16.js';
+import { ytDlpRuntimeArgs } from './ytDlpRuntime.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_CONFIGURED_STDOUT_BYTES = 16 * 1024 * 1024;
@@ -19,6 +21,7 @@ export type TrackResolverErrorCode =
     | 'UNSUPPORTED_URL'
     | 'TIMEOUT'
     | 'CANCELLED'
+    | 'BUSY'
     | 'PROCESS_FAILURE'
     | 'OUTPUT_LIMIT'
     | 'INVALID_RESPONSE';
@@ -116,7 +119,7 @@ const normalizeMediaUrl = (value: string): string | undefined => {
     if (!normalized || normalized.length > MAX_TRACK_URL_CHARACTERS) return undefined;
 
     const url = new URL(normalized);
-    if (url.username || url.password || !isAllowedMediaHost(url.hostname)) return undefined;
+    if (url.username || url.password || url.port || !isAllowedMediaHost(url.hostname)) return undefined;
     return normalized;
 };
 
@@ -133,9 +136,7 @@ const normalizeTrackTitle = (value: string): string | undefined => {
         .trim();
     if (!normalized) return undefined;
 
-    const characters = Array.from(normalized);
-    if (characters.length <= MAX_TRACK_TITLE_CHARACTERS) return normalized;
-    return `${characters.slice(0, MAX_TRACK_TITLE_CHARACTERS - 1).join('')}…`;
+    return truncateUtf16(normalized, MAX_TRACK_TITLE_CHARACTERS);
 };
 
 const asError = (value: unknown): Error => (
@@ -298,6 +299,7 @@ export class TrackResolver {
         }
 
         if (error.code === 'CANCELLED') return createCancellationError(error);
+        if (error.code === 'BUSY') return new TrackResolverError(error.message, 'BUSY', { cause: error });
         if (error.code === 'TIMEOUT') {
             return new TrackResolverError('Track metadata lookup timed out.', 'TIMEOUT', { cause: error });
         }
@@ -359,12 +361,20 @@ export class TrackResolver {
             );
         }
 
+        if (url.username || url.password || url.port) {
+            throw new TrackResolverError(
+                'Media URLs cannot include credentials or nonstandard ports.',
+                'UNSUPPORTED_URL'
+            );
+        }
+
         return url.toString();
     }
 
     private createArguments(input: string): string[] {
         return [
             '--ignore-config',
+            ...ytDlpRuntimeArgs,
             '--no-playlist',
             '--quiet',
             '--print',
@@ -377,6 +387,7 @@ export class TrackResolver {
     private createAutoplayArguments(input: string, limit: number): string[] {
         return [
             '--ignore-config',
+            ...ytDlpRuntimeArgs,
             '--flat-playlist',
             '--playlist-end', String(limit),
             '--quiet',

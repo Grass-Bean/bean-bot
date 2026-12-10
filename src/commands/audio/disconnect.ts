@@ -3,7 +3,7 @@ import { audioInteractionController } from '../../audio/AudioInteractionControll
 import { guildAudioSessionManager } from '../../audio/GuildAudioSessionManager.js';
 import { logger, setCommandOutcome } from '../../utility/logger.js';
 import { reportError } from '../../utility/errorHandler.js';
-import { sendCommandErrorResponse } from '../../utility/discordTask.js';
+import { sendCommandErrorResponse, sendCommandResponse } from '../../utility/discordTask.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -22,26 +22,27 @@ export default {
         }
 
         // 2. disconnect
+        let disconnected: boolean;
         try {
             if (!await audioInteractionController.ensureCanControl(interaction)) return;
-
-            if (guildAudioSessionManager.disconnect(interaction.guild.id)) {
-                await interaction.reply({ 
-                    content: '🔌 Disconnected from the voice channel.',
-                });
-            } else {
-                setCommandOutcome('rejected', 'not_connected');
-                await interaction.reply({
-                    content: 'ℹ️ **Nothing to disconnect**\nI’m not connected to a voice channel.',
-                    flags: MessageFlags.Ephemeral
-                });
-            }
+            disconnected = guildAudioSessionManager.disconnect(interaction.guild.id);
         } catch (error) {
             setCommandOutcome('failed', 'disconnect_error');
             reportError(logger, 'command.disconnect_failed', 'Could not disconnect from voice.', error);
             await sendCommandErrorResponse(() => interaction.reply({
                 content: '❌ **Couldn’t disconnect**\nPlease try again.',
                 flags: MessageFlags.Ephemeral 
+            }));
+            return;
+        }
+
+        if (disconnected) {
+            await sendCommandResponse('disconnect', true, () => interaction.reply({ content: '🔌 Disconnected from the voice channel.' }));
+        } else {
+            setCommandOutcome('rejected', 'not_connected');
+            await sendCommandResponse('disconnect', false, () => interaction.reply({
+                content: 'ℹ️ **Nothing to disconnect**\nI’m not connected to a voice channel.',
+                flags: MessageFlags.Ephemeral
             }));
         }
     }

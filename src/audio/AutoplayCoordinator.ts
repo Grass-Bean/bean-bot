@@ -114,12 +114,21 @@ export class AutoplayCoordinator {
         this.cancelSelection(state);
         const controller = new AbortController();
         state.controller = controller;
+        let onAbort!: () => void;
+        const cancelled = new Promise<undefined>(resolve => {
+            onAbort = () => resolve(undefined);
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            if (controller.signal.aborted) onAbort();
+        });
 
         try {
             // The shared lookup reports failures once for both prefetch and selection.
-            const candidates = await this.getOrStartCandidateLookup(guildId, state, seed)
-                .catch(() => []);
+            const candidates = await Promise.race([
+                this.getOrStartCandidateLookup(guildId, state, seed).catch(() => []),
+                cancelled
+            ]);
             if (
+                !candidates ||
                 controller.signal.aborted ||
                 state.controller !== controller ||
                 !state.enabled ||
@@ -134,6 +143,7 @@ export class AutoplayCoordinator {
             }
             return track;
         } finally {
+            controller.signal.removeEventListener('abort', onAbort);
             if (state.controller === controller) state.controller = undefined;
         }
     }

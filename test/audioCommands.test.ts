@@ -41,8 +41,9 @@ import playCommand from '../src/commands/audio/play.js';
 import queueCommand from '../src/commands/audio/queue.js';
 import autoplayCommand from '../src/commands/audio/autoplay.js';
 import { TrackResolverError } from '../src/audio/TrackResolver.js';
+import { createNowPlayingEmbed, createQueuedTrackEmbed } from '../src/audio/audioPresentation.js';
 import type { TrackMetadata } from '../src/audio/types.js';
-import { runWithLogContext, getLogContextFields } from '../src/utility/logger.js';
+import { runWithLogContext, getLogContextFields, getCommandOutcome } from '../src/utility/logger.js';
 
 const track = (id = 'track-a', title = 'Song *A*'): TrackMetadata => ({
     kind: 'track',
@@ -114,6 +115,20 @@ describe('audio commands', () => {
     });
 
     describe('/disconnect and /skip', () => {
+        it('does not report a successful disconnect as failed when its reply fails', async () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            sessionsMock.disconnect.mockReturnValue(true);
+            const value = createInteraction({ reply: vi.fn().mockRejectedValue(new Error('delivery failed')) });
+            await runWithLogContext({ command: 'disconnect' }, async () => {
+                await disconnectCommand.execute(value);
+                expect(getCommandOutcome().outcome).toBe('completed');
+            });
+            expect(sessionsMock.disconnect).toHaveBeenCalledOnce();
+            expect(value.reply).toHaveBeenCalledOnce();
+            expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+                expect.objectContaining({ event: 'command.response_failed', command: 'disconnect', committed: true })
+            ]);
+        });
         it('rejects disconnects outside a guild', async () => {
             const interaction = createInteraction({ guild: null, member: null });
             await disconnectCommand.execute(interaction);
@@ -172,6 +187,39 @@ describe('audio commands', () => {
     });
 
     describe('/play', () => {
+        it('serializes queued and playing embeds for a long emoji title', () => {
+            const item = track('emoji', '🎵'.repeat(200));
+            for (const embed of [createQueuedTrackEmbed(item, true, 0), createNowPlayingEmbed(item, 0)]) {
+                const title = embed.toJSON().title!;
+                expect(title.length).toBeLessThanOrEqual(256);
+                expect(title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
+            }
+        });
+        it('does not report an accepted track as failed when its reply fails', async () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            const value = createInteraction({ editReply: vi.fn().mockRejectedValue(new Error('delivery failed')) });
+            await runWithLogContext({ command: 'play' }, async () => {
+                await playCommand.execute(value);
+                expect(getCommandOutcome().outcome).toBe('completed');
+            });
+            expect(sessionsMock.enqueue).toHaveBeenCalledOnce();
+            expect(value.editReply).toHaveBeenCalledOnce();
+            expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+                expect.objectContaining({ event: 'command.response_failed', command: 'play', committed: true })
+            ]);
+        });
+
+        it('retains an accepted track when response rendering throws synchronously', async () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            resolverMock.resolve.mockResolvedValue({ ...track('bad-image'), thumbnail: 'not a URL' });
+            const value = createInteraction();
+            await playCommand.execute(value);
+            expect(sessionsMock.enqueue).toHaveBeenCalledOnce();
+            expect(value.editReply).not.toHaveBeenCalled();
+            expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+                expect.objectContaining({ event: 'command.response_failed', command: 'play', committed: true })
+            ]);
+        });
         it('stops when voice validation fails', async () => {
             controllerMock.requireVoiceChannel.mockResolvedValue(undefined);
             const interaction = createInteraction();
@@ -237,6 +285,7 @@ describe('audio commands', () => {
             ['UNSUPPORTED_URL', 'bad host', 'bad host'],
             ['TIMEOUT', 'timeout', 'The media lookup timed out. Please try again.'],
             ['CANCELLED', 'cancelled', 'The media lookup was cancelled.'],
+            ['BUSY', 'busy', 'The media service is busy. Please try again shortly.'],
             ['PROCESS_FAILURE', 'failed', 'Try another song name or paste a supported media link.']
         ] as const)('maps resolver error %s to a safe reply', async (code, sourceMessage, response) => {
             vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -285,6 +334,47 @@ describe('audio commands', () => {
     });
 
     describe('/queue', () => {
+        it('budgets every page after rendering a long current track', async () => {
+            const collector = new EventEmitter();
+            const longTrack = (id: string) => ({
+                ...track(id, '🎵'.repeat(100)),
+                url: `https://youtube.com/watch?v=${id}&q=${'x'.repeat(920)}`
+            });
+            sessionsMock.getSnapshot.mockReturnValue({ current: longTrack('current'), pending: Array.from({ length: 6 }, (_, index) => longTrack(`pending-${index}`)) });
+            const interaction = createInteraction();
+            interaction.editReply.mockResolvedValue({ createMessageComponentCollector: () => collector });
+            await queueCommand.execute(interaction);
+            const first = interaction.editReply.mock.calls[0][0].embeds[0].toJSON();
+            const total = Number(first.footer.text.match(/Page 1 of (\d+)/)?.[1]);
+            expect(total).toBeGreaterThan(1);
+            const embeds = [first];
+            for (let page = 1; page < total; page++) {
+                const next = { customId: 'next', update: vi.fn().mockResolvedValue(undefined) };
+                collector.emit('collect', next);
+                await vi.waitFor(() => expect(next.update).toHaveBeenCalledOnce());
+                embeds.push(next.update.mock.calls[0][0].embeds[0].toJSON());
+            }
+            for (const embed of embeds) {
+                expect(embed.description.length).toBeLessThanOrEqual(4096);
+                expect(embed.description).toContain('**▶ Now playing**');
+                expect(embed.description).toContain('**Up next**');
+            }
+            for (let index = 0; index < 6; index++) {
+                expect(embeds.filter(embed => embed.description.includes(`pending-${index}`))).toHaveLength(1);
+            }
+        });
+
+        it('omits an oversized escaped link instead of truncating its destination', async () => {
+            const current = { ...track('current', 'Long URL track'), url: `https://youtube.com/${'('.repeat(950)}` };
+            sessionsMock.getSnapshot.mockReturnValue({ current, pending: [track('next')] });
+            const interaction = createInteraction();
+            await queueCommand.execute(interaction);
+            const description = interaction.editReply.mock.calls[0][0].embeds[0].toJSON().description;
+            expect(description).toContain('Long URL track');
+            expect(description).not.toContain('https://youtube.com/%28');
+            expect(description.length).toBeLessThanOrEqual(4096);
+        });
+
         it('renders an empty queue without pagination controls', async () => {
             const interaction = createInteraction();
             interaction.editReply.mockResolvedValue({});

@@ -1,0 +1,42 @@
+name: Quality and release image
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:coverage
+      - name: Verify build context excludes environment files
+        run: node scripts/check-build-context.mjs
+      - name: Build release image
+        run: docker build --tag bean-bot:ci .
+      - name: Verify offline packaged media and commands
+        run: docker run --rm --network none bean-bot:ci node scripts/release-smoke.mjs
+      - name: Verify packaged queue exhaustion
+        run: docker run --rm --network none bean-bot:ci node scripts/queue-exhaustion-smoke.mjs
+      - name: Verify extractor and JavaScript challenge runtime
+        run: docker run --rm --network none bean-bot:ci node scripts/check-extractor.mjs
+      - name: Verify startup failure exits nonzero
+        shell: bash
+        run: |
+          set +e
+          docker run --rm --network none bean-bot:ci > startup.log 2>&1
+          status=$?
+          set -e
+          cat startup.log
+          test "$status" -eq 1
+          grep -q 'bot.startup_failed' startup.log

@@ -48,7 +48,9 @@ describe('TrackResolver', () => {
         ['', 'INVALID_INPUT'],
         ['https://[invalid', 'INVALID_INPUT'],
         ['ftp://youtube.com/video', 'UNSUPPORTED_URL'],
-        ['https://example.com/video', 'UNSUPPORTED_URL']
+        ['https://example.com/video', 'UNSUPPORTED_URL'],
+        ['https://user:password@youtube.com/video', 'UNSUPPORTED_URL'],
+        ['https://youtube.com:8443/video', 'UNSUPPORTED_URL']
     ] as const)('rejects invalid input %j before invoking yt-dlp', async (query, code) => {
         await expectResolverError(new TrackResolver({}, processes).resolve(query, 'user-a'), code);
         expect(processes.collect).not.toHaveBeenCalled();
@@ -70,7 +72,7 @@ describe('TrackResolver', () => {
         });
         expect(processes.collect).toHaveBeenCalledWith(
             [
-                '--ignore-config', '--no-playlist', '--quiet',
+                '--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--no-playlist', '--quiet',
                 '--print', '%(.{title,webpage_url,duration,thumbnail})j',
                 '--', 'ytsearch1:song name'
             ],
@@ -93,12 +95,20 @@ describe('TrackResolver', () => {
         const result = await new TrackResolver({}, processes)
             .resolve('https://youtu.be/abc', 'user-b');
 
-        expect(Array.from(result.title)).toHaveLength(200);
+        expect(result.title.length).toBeLessThanOrEqual(200);
+        expect(result.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
         expect(result.title.endsWith('…')).toBe(true);
         expect(result.duration).toBeUndefined();
         expect(result.thumbnail).toBeUndefined();
         expect(vi.mocked(processes.collect).mock.calls[0]![0]).toContain('https://youtu.be/abc');
     });
+
+    it.each(['https://youtube.com:443/watch?v=abc', 'http://youtube.com:80/watch?v=abc'])(
+        'accepts an explicit standard port', async query => {
+            vi.mocked(processes.collect).mockResolvedValue(collected(metadata()));
+            await expect(new TrackResolver({}, processes).resolve(query, 'user')).resolves.toMatchObject({ kind: 'track' });
+        }
+    );
 
     it('resolves autoplay from a YouTube mix and skips the seed track', async () => {
         vi.mocked(processes.collect).mockResolvedValue(collected(
@@ -130,7 +140,7 @@ describe('TrackResolver', () => {
         }]);
         expect(processes.collect).toHaveBeenCalledWith(
             [
-                '--ignore-config', '--flat-playlist', '--playlist-end', '50', '--quiet',
+                '--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--flat-playlist', '--playlist-end', '50', '--quiet',
                 '--print', '%(.{title,webpage_url,duration,thumbnail})j', '--',
                 'https://www.youtube.com/watch?v=abc&list=RDabc'
             ],
@@ -194,7 +204,8 @@ describe('TrackResolver', () => {
         ['not json', 'yt-dlp returned malformed metadata.'],
         [JSON.stringify({ title: '', webpage_url: 'https://youtube.com/a' }), 'yt-dlp returned incomplete track metadata.'],
         [JSON.stringify({ title: 'Song', webpage_url: 'https://evil.test/a' }), 'yt-dlp returned unsafe track metadata.'],
-        [JSON.stringify({ title: 'Song', webpage_url: 'https://user:pass@youtube.com/a' }), 'yt-dlp returned unsafe track metadata.']
+        [JSON.stringify({ title: 'Song', webpage_url: 'https://user:pass@youtube.com/a' }), 'yt-dlp returned unsafe track metadata.'],
+        [JSON.stringify({ title: 'Song', webpage_url: 'https://youtube.com:8443/a' }), 'yt-dlp returned unsafe track metadata.']
     ])('rejects invalid successful output', async (output, message) => {
         vi.spyOn(console, 'error').mockImplementation(() => undefined);
         vi.mocked(processes.collect).mockResolvedValue(collected(output));
@@ -205,6 +216,7 @@ describe('TrackResolver', () => {
 
     it.each([
         ['CANCELLED', 'CANCELLED'],
+        ['BUSY', 'BUSY'],
         ['TIMEOUT', 'TIMEOUT'],
         ['OUTPUT_LIMIT', 'OUTPUT_LIMIT']
     ] as const)('maps manager failure %s to resolver failure %s', async (sourceCode, targetCode) => {

@@ -1,10 +1,8 @@
 import { SlashCommandBuilder, EmbedBuilder, ChatInputCommandInteraction } from 'discord.js';
 
 import 'dotenv/config';
-const {GOON_COIN_HEADS, GOON_COIN_TAILS} = process.env;
-if (!GOON_COIN_HEADS||!GOON_COIN_TAILS) {
-    throw new Error("Missing GOON_COIN_HEADS or GOON_COIN_TAILS in .env file");
-}
+import { readCoinEmojiIds } from '../../utility/coinPresentation.js';
+const coinEmojiIds = readCoinEmojiIds(process.env);
 
 export default {
     // 5 seconds (5000 ms) cooldown for this specific command
@@ -15,12 +13,8 @@ export default {
         
     async execute(interaction: ChatInputCommandInteraction) {
         const numfaces = 2;
-        const emotes: Record<string, string> = {
-            'Heads': `${GOON_COIN_HEADS}`,
-            'Tails': `${GOON_COIN_TAILS}`
-        };
         const result = Math.floor(Math.random() * numfaces) === 0 ? 'Heads' : 'Tails';
-        const emoteId = emotes[result];
+        const emoteId = result === 'Heads' ? coinEmojiIds.heads : coinEmojiIds.tails;
 
         const embed = new EmbedBuilder()
             .setColor(0xFFD700) // Gold color
@@ -31,7 +25,7 @@ export default {
             .setDescription(`Flipped a coin and got **${result}**`)
             .setTimestamp();
         
-        embed.setThumbnail(`https://cdn.discordapp.com/emojis/${emoteId}.png`);
+        if (emoteId) embed.setThumbnail(`https://cdn.discordapp.com/emojis/${emoteId}.png`);
         
 
         await interaction.reply({ embeds: [embed] });
