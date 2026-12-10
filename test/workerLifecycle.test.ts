@@ -6,6 +6,7 @@ import { WorkerLifecycle } from '../src/workerLifecycle.js';
 
 // The child runs the same lifecycle module without relying on a prebuilt dist/.
 const moduleUrl = pathToFileURL(path.resolve('src/workerLifecycle.ts')).href;
+const processManagerUrl = pathToFileURL(path.resolve('src/audio/YtDlpProcessManager.ts')).href;
 
 function runWorker(body: string): Promise<{ code: number | null; output: string }> {
     return new Promise((resolve, reject) => {
@@ -51,6 +52,26 @@ describe('worker lifecycle', () => {
         `);
         expect(result.code).toBe(0);
         expect(result.output).toContain('sessions and media closed');
+    });
+
+    it('waits for a real media child to close during shutdown', async () => {
+        const result = await runWorker(`
+            const { YtDlpProcessManager } = await import(${JSON.stringify(processManagerUrl)});
+            const processes = new YtDlpProcessManager({ command: process.execPath });
+            const child = processes.stream(['-e', "process.stdout.write('ready'); setInterval(() => {}, 1000)"]);
+            child.stdout.once('data', () => {
+                const lifecycle = new WorkerLifecycle(async () => {
+                    await processes.shutdown();
+                    const outcome = await child.completion;
+                    if (outcome.status !== 'stopped') throw new Error('media child did not stop');
+                    console.log('media child closed');
+                });
+                process.on('SIGTERM', () => void lifecycle.shutdown());
+                process.emit('SIGTERM');
+            });
+        `);
+        expect(result.code).toBe(0);
+        expect(result.output).toContain('media child closed');
     });
 
     it('exits nonzero within the deadline if cleanup never finishes', async () => {
