@@ -1,4 +1,5 @@
 import axios from 'axios';
+import 'dotenv/config';
 
 export class ScraperBusyError extends Error {
     public constructor() { super('The scraper is busy.'); this.name = 'ScraperBusyError'; }
@@ -14,7 +15,7 @@ export class FlareSolverrClient {
     private active = 0;
 
     public constructor(
-        private readonly endpoint = 'http://flaresolverr:8191/v1',
+        private readonly endpoint = process.env.FLARESOLVERR_URL || 'http://flaresolverr:8191/v1',
         private readonly timeoutMs = 15_000,
         private readonly maxConcurrent = 2,
         private readonly maxBytes = MAX_SCRAPER_RESPONSE_BYTES

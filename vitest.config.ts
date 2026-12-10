@@ -5,7 +5,7 @@ export default defineConfig({
         environment: 'node',
         clearMocks: true,
         restoreMocks: true,
-        env: { LOG_FORMAT: 'json', LOG_LEVEL: 'info', GOON_COIN_HEADS: '123456789012345678', GOON_COIN_TAILS: '987654321098765432' },
+        env: { LOG_FORMAT: 'json', LOG_LEVEL: 'info', GOON_COIN_HEADS: '123456789012345678', GOON_COIN_TAILS: '987654321098765432', FLARESOLVERR_URL: 'http://flaresolverr:8191/v1' },
         coverage: {
             provider: 'v8',
             reporter: ['text', 'json-summary', 'html'],

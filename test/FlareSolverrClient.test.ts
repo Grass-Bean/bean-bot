@@ -5,7 +5,14 @@ vi.mock('axios', () => ({ default: { post } }));
 import { FlareSolverrClient } from '../src/services/FlareSolverrClient.js';
 
 describe('FlareSolverrClient admission', () => {
-    afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
+    afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); vi.unstubAllEnvs(); });
+
+    it('uses a configured local service endpoint', async () => {
+        vi.stubEnv('FLARESOLVERR_URL', 'http://127.0.0.1:8191/v1');
+        post.mockResolvedValue({ data: 'ok' });
+        await expect(new FlareSolverrClient().fetchRandom()).resolves.toBe('ok');
+        expect(post).toHaveBeenCalledWith('http://127.0.0.1:8191/v1', expect.anything(), expect.anything());
+    });
 
     it('rejects excess concurrent requests immediately and releases capacity on completion', async () => {
         let finish!: (value: unknown) => void;

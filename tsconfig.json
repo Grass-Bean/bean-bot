@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     /* 1. Environment & Output */
-    "target": "ES2022",                // Node 18+ supports this; essential for advanced bot logic
+    "target": "ES2022",                // Runtime support is specified in package.json.
     "module": "NodeNext",              // Enables native ESM (import/export) in Node
     "moduleResolution": "NodeNext",
     "lib": ["ESNext"],                 // unlocks latest JS features

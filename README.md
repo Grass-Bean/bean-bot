@@ -6,9 +6,37 @@ honestly only good for media playing
 
 `/autoplay` continues playback from the most recently played YouTube track's mix when the queue is empty. It takes the first YouTube recommendation that is outside the last 50 plays. Both manually requested and autoplay tracks count toward that window; repeats count as separate plays. Other media leaves the YouTube seed in place. Without a YouTube seed or an eligible recommendation, the session plays silence until the inactivity timeout or another track is queued.
 
+## Local setup
+
+Use Node.js 22.12 or later in the 22.x line, or Node 24.x (used in CI and the container), and npm. Install a maintained `ffmpeg` and [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) on your PATH for media playback. The platform-independent yt-dlp executable also needs a compatible Python interpreter; standalone builds include their own. YouTube support can require additional JavaScript runtime components described in yt-dlp's documentation. Confirm `node --version`, `npm --version`, `ffmpeg -version`, and `yt-dlp --version` before running the bot.
+
+From a clean checkout:
+
+```sh
+npm ci
+npm run build
+npm test
+node scripts/release-smoke.mjs
+```
+
+These checks need no Discord credentials. The smoke test loads the compiled command list and encodes silent fallback audio; it does not contact a media provider. Create a local `.env` for actual startup, using your own Discord application values:
+
+```dotenv
+DISCORD_TOKEN=your_bot_token
+CLIENT_ID=your_application_id
+GUILD_ONLY=true
+GUILD_ID=your_numeric_guild_id
+FLARESOLVERR_URL=http://127.0.0.1:8191/v1
+# Optional numeric Discord emoji IDs for /flip:
+# GOON_COIN_HEADS=123456789012345678
+# GOON_COIN_TAILS=987654321098765432
+```
+
+Set `GUILD_ONLY=false` for global commands; in that mode `GUILD_ID` is optional. `npm start` runs the compiled bot; `npm run dev` runs the TypeScript watcher and restarts on source changes. Both register slash commands with Discord and connect using the supplied token. For `/lewd` locally, start FlareSolverr with `docker compose up -d flaresolverr`; Compose exposes its port only on `127.0.0.1:8191`. The bot container overrides the local URL with its internal `http://flaresolverr:8191/v1` service address. Without FlareSolverr, other commands work but `/lewd` returns its fallback. `LEWD_COMMAND_PLACEHOLDER` optionally customizes that fallback.
+
 ## Updating slash commands
 
-Rebuild and restart the bot to deploy an updated command list. For a local install, run `npm install`, `npm run build`, then `npm start`. Set `GUILD_ONLY` to exactly `true` or `false`. When `true`, also set `GUILD_ID` to the intended numeric Discord guild ID; commands are registered there and interactions from all other guilds and DMs are rejected. When `false`, commands are registered globally and `GUILD_ID` is optional. Startup replaces commands in the selected scope only.
+Rebuild and restart the bot to deploy an updated command list. For a local install, run `npm ci`, `npm run build`, then `npm start`. Set `GUILD_ONLY` to exactly `true` or `false`. When `true`, also set `GUILD_ID` to the intended numeric Discord guild ID; commands are registered there and interactions from all other guilds and DMs are rejected. When `false`, commands are registered globally and `GUILD_ID` is optional. Startup replaces commands in the selected scope only.
 
 Each worker reconciles the selected scope with its own command definitions before logging in. If Discord rejects or cannot complete registration, startup fails and the supervisor retries; the worker does not become ready with an unconfirmed schema. Run one application version per scope during a rollout: concurrently starting different versions can overwrite each other's commands. To roll back, stop the newer workers and start the previous release with the same scope and credentials; its startup restores its command definitions before it accepts interactions. Global propagation can lag, so stale or removed command invocations receive an ephemeral refresh message. A failed rollback registration leaves the worker offline until Discord registration succeeds.
 
