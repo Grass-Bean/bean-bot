@@ -14,6 +14,8 @@ When migrating from global to guild mode, deploy guild mode first and verify it,
 
 The `/lewd` command is available only in guild text or announcement channels marked age-restricted, and in threads whose text, announcement, forum, or media parent is marked age-restricted. Direct messages, unresolved channels and other channel types are rejected.
 
+For `/flip`, `GOON_COIN_HEADS` and `GOON_COIN_TAILS` are optional numeric Discord emoji IDs. If either ID is missing or invalid, that side still works without a thumbnail.
+
 The scraper admits at most two concurrent requests, rejects additional requests as busy, limits decompressed responses to 2 MiB and aborts requests after 15 seconds. FlareSolverr receives a 13-second upstream timeout. The bot cannot guarantee cleanup inside a separate FlareSolverr process if that service ignores cancellation or its own timeout; monitor and supervise the service separately.
 
 ## Media capacity

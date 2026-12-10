@@ -14,9 +14,9 @@ describe('gambling commands', () => {
     });
 
     it.each([
-        [0, 'Heads'],
-        [0.99, 'Tails']
-    ] as const)('/flip renders the selected face', async (random, expected) => {
+        [0, 'Heads', '123456789012345678'],
+        [0.99, 'Tails', '987654321098765432']
+    ] as const)('/flip renders the selected face', async (random, expected, emojiId) => {
         vi.spyOn(Math, 'random').mockReturnValue(random);
         const interaction = {
             user: createUser(),
@@ -27,7 +27,7 @@ describe('gambling commands', () => {
         const embed = interaction.reply.mock.calls[0][0].embeds[0].toJSON();
         expect(embed.description).toContain(expected);
         expect(embed.author.name).toBe('Bean');
-        expect(embed.thumbnail.url).toContain('cdn.discordapp.com/emojis/');
+        expect(embed.thumbnail.url).toBe(`https://cdn.discordapp.com/emojis/${emojiId}.png`);
     });
 
     describe('/slots payout paths', () => {
