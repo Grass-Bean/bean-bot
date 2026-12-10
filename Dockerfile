@@ -18,6 +18,8 @@ COPY ./src ./src
 COPY ./scripts/check-ffmpeg.cjs ./scripts/check-ffmpeg.cjs
 COPY ./scripts/check-extractor.mjs ./scripts/check-extractor.mjs
 COPY ./scripts/release-smoke.mjs ./scripts/release-smoke.mjs
+COPY ./scripts/queue-exhaustion-smoke.mjs ./scripts/queue-exhaustion-smoke.mjs
+COPY ./scripts/smoke-voice-adapter.mjs ./scripts/smoke-voice-adapter.mjs
 
 RUN npm run build && node scripts/check-ffmpeg.cjs
 

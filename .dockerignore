@@ -12,3 +12,5 @@ scripts/**
 !scripts/check-ffmpeg.cjs
 !scripts/check-extractor.mjs
 !scripts/release-smoke.mjs
+!scripts/queue-exhaustion-smoke.mjs
+!scripts/smoke-voice-adapter.mjs

@@ -26,6 +26,8 @@ jobs:
         run: docker build --tag bean-bot:ci .
       - name: Verify offline packaged media and commands
         run: docker run --rm --network none bean-bot:ci node scripts/release-smoke.mjs
+      - name: Verify packaged queue exhaustion
+        run: docker run --rm --network none bean-bot:ci node scripts/queue-exhaustion-smoke.mjs
       - name: Verify extractor and JavaScript challenge runtime
         run: docker run --rm --network none bean-bot:ci node scripts/check-extractor.mjs
       - name: Verify startup failure exits nonzero
