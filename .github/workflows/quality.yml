@@ -20,6 +20,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:coverage
+      - name: Verify build context excludes environment files
+        run: node scripts/check-build-context.mjs
       - name: Build release image
         run: docker build --tag bean-bot:ci .
       - name: Verify offline packaged media and commands
