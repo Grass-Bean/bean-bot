@@ -7,6 +7,7 @@ import {
 } from './YtDlpProcessManager.js';
 import { getMediaKey, getYouTubeVideoId } from './mediaIdentity.js';
 import { truncateUtf16 } from '../utility/truncateUtf16.js';
+import { ytDlpRuntimeArgs } from './ytDlpRuntime.js';
 
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_CONFIGURED_STDOUT_BYTES = 16 * 1024 * 1024;
@@ -366,6 +367,7 @@ export class TrackResolver {
     private createArguments(input: string): string[] {
         return [
             '--ignore-config',
+            ...ytDlpRuntimeArgs,
             '--no-playlist',
             '--quiet',
             '--print',
@@ -378,6 +380,7 @@ export class TrackResolver {
     private createAutoplayArguments(input: string, limit: number): string[] {
         return [
             '--ignore-config',
+            ...ytDlpRuntimeArgs,
             '--flat-playlist',
             '--playlist-end', String(limit),
             '--quiet',

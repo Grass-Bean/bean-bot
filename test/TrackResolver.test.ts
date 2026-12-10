@@ -70,7 +70,7 @@ describe('TrackResolver', () => {
         });
         expect(processes.collect).toHaveBeenCalledWith(
             [
-                '--ignore-config', '--no-playlist', '--quiet',
+                '--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--no-playlist', '--quiet',
                 '--print', '%(.{title,webpage_url,duration,thumbnail})j',
                 '--', 'ytsearch1:song name'
             ],
@@ -131,7 +131,7 @@ describe('TrackResolver', () => {
         }]);
         expect(processes.collect).toHaveBeenCalledWith(
             [
-                '--ignore-config', '--flat-playlist', '--playlist-end', '50', '--quiet',
+                '--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--flat-playlist', '--playlist-end', '50', '--quiet',
                 '--print', '%(.{title,webpage_url,duration,thumbnail})j', '--',
                 'https://www.youtube.com/watch?v=abc&list=RDabc'
             ],

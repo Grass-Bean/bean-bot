@@ -72,7 +72,7 @@ describe('AudioResourceManager', () => {
 
         expect(manager.createTrackResource(track)).toBe(resource);
         expect(processes.stream).toHaveBeenCalledWith(expect.arrayContaining([
-            '--ignore-config', '--no-playlist', '--', track.url
+            '--ignore-config', '--js-runtimes', `node:${process.execPath}`, '--no-playlist', '--', track.url
         ]), 'playback');
         expect(createAudioResourceMock).toHaveBeenCalledWith(handle.stdout, {
             inputType: StreamType.Arbitrary,

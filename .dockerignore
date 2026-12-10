@@ -10,4 +10,5 @@ src/**
 !scripts/
 scripts/**
 !scripts/check-ffmpeg.cjs
+!scripts/check-extractor.mjs
 !scripts/release-smoke.mjs

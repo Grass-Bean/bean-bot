@@ -4,6 +4,7 @@ import type { AudioMetadata, BeanAudioResource, TrackMetadata } from './types.js
 import { ytDlpProcessManager, type YtDlpProcessClient, type YtDlpProcessFailure } from './YtDlpProcessManager.js';
 import { logger, type LogFields } from '../utility/logger.js';
 import { reportError, sanitizeErrorMessage } from '../utility/errorHandler.js';
+import { ytDlpRuntimeArgs } from './ytDlpRuntime.js';
 
 const failures = new WeakMap<BeanAudioResource, Error>();
 const log = logger.child({ component: 'audio' }, { inheritContext: false });
@@ -42,6 +43,7 @@ export class AudioResourceManager {
     public createTrackResource(metadata: TrackMetadata, context: LogFields = {}): BeanAudioResource {
         const ytProcess = this.processes.stream([
             '--ignore-config',
+            ...ytDlpRuntimeArgs,
             '--no-playlist',
             '-q',
             '-f', 'bestaudio/best',

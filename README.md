@@ -8,7 +8,7 @@ honestly only good for media playing
 
 ## Local setup
 
-Use Node.js 22.12 or later in the 22.x line, or Node 24.x (used in CI and the container), and npm. Install a maintained `ffmpeg` and [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) on your PATH for media playback. The platform-independent yt-dlp executable also needs a compatible Python interpreter; standalone builds include their own. YouTube support can require additional JavaScript runtime components described in yt-dlp's documentation. Confirm `node --version`, `npm --version`, `ffmpeg -version`, and `yt-dlp --version` before running the bot.
+Use Node.js 22.12 or later in the 22.x line, or Node 24.x (used in CI and the container), and npm. Install a maintained `ffmpeg` and [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) on your PATH for media playback. The platform-independent yt-dlp executable also needs a compatible Python interpreter; standalone builds include their own. The bot explicitly enables its running Node executable for YouTube challenges; a third-party yt-dlp package must also provide the matching EJS solver scripts as described in [yt-dlp's EJS guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Confirm `node --version`, `npm --version`, `ffmpeg -version`, and `yt-dlp --version` before running the bot.
 
 From a clean checkout:
 
@@ -53,6 +53,8 @@ The scraper admits at most two concurrent requests, rejects additional requests 
 The container uses Debian's FFmpeg package pinned to `7:7.1.6-0+deb13u1`; its build checks which executable prism-media selects and decodes a local fixture. Review and update this pin when Debian publishes security fixes. Local installations must supply a maintained `ffmpeg` on PATH. Do not install `ffmpeg-static` alongside the bot: prism-media prefers it over the system executable.
 
 The container pins the Node and FlareSolverr image digests and verifies the SHA-256 of the [yt-dlp 2026.12.06 release](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06) against its published `SHA2-256SUMS` file. Update and verify these pins when releasing security updates. The bot runs as the non-root `node` user with Linux capabilities dropped under Compose. Extractor subprocesses receive only path, OS, temporary-directory, locale, home-directory and certificate-location settings; credentials and proxy settings are not inherited. Deployments needing a proxy must configure an explicit supported approach rather than relying on inherited proxy variables.
+
+The image installs Python explicitly for the pinned yt-dlp zipapp, which includes matching EJS scripts. CI checks the executable checksum, interpreter, bundled scripts, and selected Node challenge provider in a network-disabled container. Before a release, also use an authorized staging Discord application and test video to check `/play` by URL and search, audio playback, and `/autoplay` recommendations; record the tested image, extractor version and results. Offline checks cannot prove live provider compatibility.
 
 Media providers use changing CDN hosts, so Compose does not enforce an outbound allowlist. Apply deployment-specific egress controls outside Compose, limiting destinations and blocking access to local and private networks where possible; validate provider playback when updating those rules. The current image does not itself enforce this network boundary.
 
