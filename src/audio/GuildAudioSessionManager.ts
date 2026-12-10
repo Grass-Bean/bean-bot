@@ -818,9 +818,7 @@ export class GuildAudioSessionManager {
             session.player.play(resource);
             // Keep the elevator inactivity deadline until a track is accepted by the player.
             this.clearInactivityTimer(session);
-            this.autoplayCoordinator.recordStartedTrack(session.guildId, session.autoplay, track);
             this.startTrackWatchdog(session, resource);
-            this.notify(session, { embeds: [createNowPlayingEmbed(track, session.queue.size())] });
         } catch (error) {
             if (session.current === resource) {
                 this.clearTrackWatchdog(session);
@@ -1050,9 +1048,19 @@ export class GuildAudioSessionManager {
     }
 
     private logPlaybackStarted(session: GuildAudioSession, resource: BeanAudioResource): void {
-        if (resource.metadata.kind !== 'track' || this.startedResources.has(resource)) return;
+        if (session.closing || session.current !== resource || resource.metadata.kind !== 'track' || this.startedResources.has(resource)) return;
         this.startedResources.add(resource);
         log.info('audio.track_started', 'Audio playback started.', { ...this.sessionFields(session), trackId: resource.metadata.id, title: resource.metadata.title, autoplay: resource.metadata.autoplay ?? false });
+        try {
+            this.autoplayCoordinator.recordStartedTrack(session.guildId, session.autoplay, resource.metadata);
+        } catch (error) {
+            reportError(log, 'autoplay.history_failed', 'Failed to record started playback.', error, this.sessionFields(session));
+        }
+        try {
+            this.notify(session, { embeds: [createNowPlayingEmbed(resource.metadata, session.queue.size())] });
+        } catch (error) {
+            reportError(log, 'audio.notification_failed', 'Failed to create or send audio notification.', error, this.sessionFields(session));
+        }
     }
 
 }

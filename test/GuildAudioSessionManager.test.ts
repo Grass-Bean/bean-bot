@@ -38,6 +38,7 @@ import { reportResourceFailure } from '../src/audio/AudioResourceManager.js';
 import { runWithLogContext } from '../src/utility/logger.js';
 import { RateLimit } from '../src/utility/ratelimit.js';
 import type { AutoplayTrackResolver } from '../src/audio/AutoplayCoordinator.js';
+import { AutoplayCoordinator } from '../src/audio/AutoplayCoordinator.js';
 import type { AudioMetadata, BeanAudioResource, TrackMetadata } from '../src/audio/types.js';
 
 type FakeConnection = EventEmitter & {
@@ -87,7 +88,9 @@ const createPlayer = (): FakePlayer => {
     const player = new EventEmitter() as FakePlayer;
     player.state = { status: AudioPlayerStatus.Idle };
     player.play = vi.fn((resource: BeanAudioResource) => {
+        const previous = player.state;
         player.state = { status: AudioPlayerStatus.Playing };
+        player.emit('stateChange', previous, { status: AudioPlayerStatus.Playing, resource });
         return resource;
     });
     player.stop = vi.fn().mockReturnValue(true);
@@ -956,9 +959,67 @@ describe('GuildAudioSessionManager', () => {
         }));
     });
 
+    it.each(['failed', 'skipped'])('does not add a %s buffering track to playback history', async reason => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const resolver = { resolveAutoplayCandidates: vi.fn().mockResolvedValue([]) };
+        const coordinator = new AutoplayCoordinator({ resolver });
+        const recorded = vi.spyOn(coordinator, 'recordStartedTrack');
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        manager = createManager({ autoplayCoordinator: coordinator });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('seed'), channel);
+        await flushTransitions();
+        player.play.mockImplementationOnce(() => { player.state = { status: AudioPlayerStatus.Buffering }; });
+        manager.enqueue('guild-a', makeTrack('buffered'), channel);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+        const buffered = resources.createTrackResource.mock.results.find(result => result.value.metadata.id === 'buffered')!.value;
+        manager.setAutoplay('guild-a', true);
+        await flushTransitions();
+        if (reason === 'failed') player.emit('error', Object.assign(new Error('buffering failed'), { resource: buffered }));
+        else expect(manager.skip('guild-a')).toBe(true);
+        player.emit(AudioPlayerStatus.Idle);
+        await flushTransitions();
+
+        expect(recorded.mock.calls.map(call => call[2].id)).toEqual(['seed']);
+        expect(resolver.resolveAutoplayCandidates).toHaveBeenCalled();
+        expect(resolver.resolveAutoplayCandidates.mock.calls.every(call => call[0].id === 'seed')).toBe(true);
+        expect(channel.send.mock.calls.filter(([message]: any[]) => message.embeds)).toHaveLength(1);
+    });
+
+    it('records and announces a resource only on its first Playing event', async () => {
+        const coordinator = new AutoplayCoordinator();
+        const recorded = vi.spyOn(coordinator, 'recordStartedTrack');
+        const channel = { send: vi.fn().mockResolvedValue(undefined) } as any;
+        manager = createManager({ autoplayCoordinator: coordinator });
+        player.play.mockImplementationOnce(() => { player.state = { status: AudioPlayerStatus.Buffering }; });
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), channel);
+        await flushTransitions();
+        const resource = resources.createTrackResource.mock.results[0]!.value;
+        expect(recorded).not.toHaveBeenCalled();
+        expect(channel.send).not.toHaveBeenCalled();
+        player.emit('stateChange', { status: AudioPlayerStatus.Buffering }, { status: AudioPlayerStatus.Playing, resource });
+        player.emit('stateChange', { status: AudioPlayerStatus.Paused }, { status: AudioPlayerStatus.Playing, resource });
+        expect(recorded).toHaveBeenCalledOnce();
+        expect(channel.send.mock.calls.filter(([message]: any[]) => message.embeds)).toHaveLength(1);
+    });
+
+    it('keeps playback active if creating or sending the start notification fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const channel = { send: vi.fn(() => { throw new Error('notification failed'); }) } as any;
+        await manager.connect('guild-a', 'voice-a', {} as any);
+        manager.enqueue('guild-a', makeTrack('one'), channel);
+        await flushTransitions();
+        const resource = resources.createTrackResource.mock.results[0]!.value;
+        expect(manager.getSnapshot('guild-a').current?.id).toBe('one');
+        expect(resources.release).not.toHaveBeenCalledWith(resource);
+    });
+
     it('logs actual playback once and a failed end without repeating a source error', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        player.play.mockImplementationOnce(() => { player.state = { status: AudioPlayerStatus.Buffering }; });
         await runWithLogContext({ interactionId: 'old-command' }, () => manager.connect('guild-a', 'voice-a', {} as any));
         manager.enqueue('guild-a', makeTrack('one'), null);
         await flushTransitions();
